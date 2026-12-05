@@ -463,6 +463,25 @@ def _post_json(url: str, payload: dict, timeout: float = 2.0) -> dict | None:
         return json.loads(res.read().decode("utf-8") or "null")
 
 
+def _evaluate_js_async(window, script: str, name: str = "orch-js") -> None:
+    """在另一条线程里让页面执行一段脚本，不等结果。
+
+    pywebview 的 evaluate_js 要等窗口线程把结果送回来。closing 事件的回调本身就跑在窗口线程上，
+    在那里直接调用等于自己等自己：脚本已经发给页面（对话框会弹出来），窗口线程却永远卡在等待上。
+    凡是可能在窗口线程上执行的地方，都走这里。
+    """
+    if window is None:
+        return
+
+    def run():
+        try:
+            window.evaluate_js(script)
+        except Exception:
+            pass
+
+    threading.Thread(target=run, daemon=True, name=name).start()
+
+
 def _same_path(a, b) -> bool:
     try:
         return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
@@ -961,19 +980,9 @@ class Shell:
         不指望 WebView2 自己的可见性事件一定会到。放在线程里跑，不挡住关窗和托盘的操作；
         页面还没加载好或调用失败都不要紧，页面收到真实输入时会自己恢复。
         """
-        window = self.window
-        if window is None:
-            return
         script = ("window.orchDesk && window.orchDesk.windowHidden && "
                   f"window.orchDesk.windowHidden({'true' if hidden else 'false'})")
-
-        def run():
-            try:
-                window.evaluate_js(script)
-            except Exception:
-                pass
-
-        threading.Thread(target=run, daemon=True, name="orch-window-visibility").start()
+        _evaluate_js_async(self.window, script, "orch-window-visibility")
 
     def _show_window(self, window, hwnd=None):
         if window is None:
@@ -1168,11 +1177,8 @@ class Shell:
                 return False
             self.quitting = True
             return True
-        if self.window is not None:
-            try:
-                self.window.evaluate_js("window.orchDesk && window.orchDesk.askClose()")
-            except Exception:
-                pass
+        # 这个回调跑在窗口线程上，不能在这里等页面的返回值（见 _evaluate_js_async 的说明）。
+        _evaluate_js_async(self.window, "window.orchDesk && window.orchDesk.askClose()", "orch-ask-close")
         return False
 
     def close_choice(self, choice: str, remember: bool):
