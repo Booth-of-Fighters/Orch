@@ -303,6 +303,62 @@ class ChatSessionTest(unittest.TestCase):
         self.assertIn("overloaded", error)
 
 
+class ProxyTest(unittest.TestCase):
+    def test_missing_scheme_is_completed_and_socks_is_explained(self):
+        fixes, notes = chat.proxy_env_fixes({
+            "HTTPS_PROXY": "127.0.0.1:7890", "http_proxy": " user:secret@10.0.0.2:8080 ",
+            "HTTP_PROXY": "http://ok.example:3128", "ALL_PROXY": "socks5://127.0.0.1:1080", "PATH": "x"})
+        self.assertEqual(fixes, {"HTTPS_PROXY": "http://127.0.0.1:7890", "http_proxy": "http://user:secret@10.0.0.2:8080"})
+        self.assertEqual(len(notes), 2)
+        self.assertFalse(any("secret" in note or "7890" in note for note in notes))   # 说明里不带地址和密码
+        fixes, notes = chat.proxy_env_fixes({"https_proxy": "socks5://127.0.0.1:1080", "HTTP_PROXY": ""})
+        self.assertEqual(fixes, {})                                                    # SOCKS 不替用户改
+        self.assertIn("SOCKS", notes[0])
+        self.assertEqual(chat.proxy_env_fixes({"HTTPS_PROXY": "https://proxy.example:8080"}), ({}, []))
+
+    def test_overrides_reach_the_spawned_process_only_when_needed(self):
+        seen = {}
+
+        def recording(argv, *, cwd, **kwargs):
+            seen.update(kwargs)
+            return FakeClaude(argv, cwd)
+
+        original = chat.proxy_env_fixes
+        try:
+            chat.proxy_env_fixes = lambda environ: ({"HTTPS_PROXY": "http://127.0.0.1:7890"}, ["已自动补上"])
+            session = chat.ChatSession("p", "D:/p", chat.build_chat_cmd("claude", False), spawn=recording)
+            session.start()
+            self.assertEqual(seen, {"env_overrides": {"HTTPS_PROXY": "http://127.0.0.1:7890"}})
+            self.assertEqual(events(session, "note")[0]["text"], "已自动补上")
+            session.stop(timeout=1)
+            seen.clear()
+            chat.proxy_env_fixes = lambda environ: ({}, [])
+            session = chat.ChatSession("p", "D:/p", chat.build_chat_cmd("claude", False), spawn=recording)
+            session.start()
+            self.assertEqual(seen, {})                                                 # 没问题时不碰环境
+            session.stop(timeout=1)
+        finally:
+            chat.proxy_env_fixes = original
+
+    def test_error_text_gets_one_plain_explanation(self):
+        FakeClaude.instances.clear()
+        session = chat.ChatSession("p", "D:/p", chat.build_chat_cmd("claude", False), spawn=spawn)
+        session.start()
+        try:
+            claude = FakeClaude.instances[-1]
+            for _ in range(2):
+                claude.say({"type": "assistant", "message": {"content": [
+                    {"type": "text", "text": "API Error: Unable to connect to API (UnsupportedProxyProtocol)"}]}})
+            claude.say({"type": "result", "subtype": "success", "is_error": True,
+                        "result": "API Error: Unable to connect to API (UnsupportedProxyProtocol)"})
+            self.assertTrue(wait_until(lambda: events(session, "result")))
+            hints = [e for e in events(session, "note") if "代理地址的写法" in e["text"]]
+            self.assertEqual(len(hints), 1)                                            # 只说一次
+            self.assertIn("http://127.0.0.1:7890", hints[0]["text"])
+        finally:
+            session.stop(timeout=1)
+
+
 class ResumeFallbackTest(unittest.TestCase):
     def test_retries_once_without_continue(self):
         FakeClaude.instances.clear()

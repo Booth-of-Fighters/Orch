@@ -41,11 +41,40 @@ def build_chat_cmd(claude_path: str, resume: bool) -> list[str]:
     return cmd + ["--continue"] if resume else cmd
 
 
-def _spawn_pipes(argv, *, cwd):
-    env = None
+PROXY_HINT = ("Claude Code 只认 http:// 或 https:// 开头的代理地址，不支持 SOCKS。"
+              "请把环境变量 HTTPS_PROXY / HTTP_PROXY（或 ~/.claude/settings.json 里 env 的同名项）"
+              "改成代理工具的 HTTP 端口或混合端口，例如 http://127.0.0.1:7890，然后彻底退出 orch 再打开。")
+
+
+def proxy_env_fixes(environ) -> tuple[dict, list[str]]:
+    """检查会被 Claude Code 读到的代理环境变量，返回 (要改写的变量, 给用户看的说明)。
+
+    Claude Code 按 https_proxy、HTTPS_PROXY、http_proxy、HTTP_PROXY 的顺序取第一个设了的。
+    - 只写了 host:port、没写 http:// 的：在终端里启动时能用，用管道启动（聊天模式）时会报
+      UnsupportedProxyProtocol。这里替它补上 http://，只影响这次启动的 Claude 进程。
+    - socks 开头的：Claude Code 不支持，没法替用户改，只给出说明。
+    说明里不带变量的值，代理地址里可能有账号密码。
+    """
+    fixes, notes = {}, []
+    for key, value in environ.items():
+        if key.lower() not in ("https_proxy", "http_proxy"):
+            continue
+        value = (value or "").strip()
+        if not value:
+            continue
+        if "://" not in value:
+            fixes[key] = "http://" + value
+            notes.append(f"代理环境变量 {key} 没有写 http://，这次启动已自动补上。建议把它改成完整写法。")
+        elif value.split("://", 1)[0].lower().startswith("socks"):
+            notes.append(f"代理环境变量 {key} 是 SOCKS 代理。" + PROXY_HINT)
+    return fixes, notes
+
+
+def _spawn_pipes(argv, *, cwd, env_overrides=None):
+    env = {**os.environ, **env_overrides} if env_overrides else None
     if Path(argv[0]).suffix.lower() in (".cmd", ".bat"):
         # npm 装的 claude 是 .cmd 垫片，要经 cmd 才能带管道启动。路径放进环境变量，避免引号问题。
-        env = {**os.environ, "ORCH_CLAUDE_SHIM": f'"{argv[0]}"'}
+        env = {**(env or os.environ), "ORCH_CLAUDE_SHIM": f'"{argv[0]}"'}
         argv = ["cmd.exe", "/d", "/s", "/v:off", "/c", "%ORCH_CLAUDE_SHIM% " + subprocess.list2cmdline(argv[1:])]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -108,7 +137,11 @@ class ChatSession:
             self._launch()
 
     def _launch(self) -> None:
-        process = self._spawn(self.cmd, cwd=self.root)
+        fixes, notes = proxy_env_fixes(os.environ)
+        for note in notes:
+            self._emit({"type": "note", "text": note})
+        self._proxy_hinted = any("SOCKS" in note for note in notes)
+        process = self._spawn(self.cmd, cwd=self.root, **({"env_overrides": fixes} if fixes else {}))
         self._process = process
         threading.Thread(target=self._read, args=(process,), daemon=True,
                          name=f"orch-chat-{self.project_id}").start()
@@ -325,6 +358,11 @@ class ChatSession:
             self._emit({"type": "exit", "code": code})
             self._ended.set()
 
+    def _proxy_hint(self, text) -> None:
+        if isinstance(text, str) and "UnsupportedProxyProtocol" in text and not getattr(self, "_proxy_hinted", False):
+            self._proxy_hinted = True
+            self._emit({"type": "note", "text": "这个报错是代理地址的写法问题。" + PROXY_HINT})
+
     def _handle(self, message: dict) -> None:
         kind = message.get("type")
         if kind == "control_response":
@@ -367,6 +405,8 @@ class ChatSession:
                                    "name": str(block.get("name") or ""), "input": block.get("input") or {}})
             if blocks:
                 self._emit({"type": "assistant", "blocks": blocks, "streamed": self._draft})
+                for block in blocks:
+                    self._proxy_hint(block.get("text"))
             self._draft = False
             return
         if kind == "user":
@@ -383,6 +423,7 @@ class ChatSession:
                         "is_error": bool(message.get("is_error")),
                         "duration_ms": message.get("duration_ms"),
                         "text": str(message.get("result") or "") if message.get("is_error") else ""})
+            self._proxy_hint(message.get("result"))
             return
         if kind == "system" and message.get("subtype") == "init":
             self._emit({"type": "init", "model": str(message.get("model") or ""),
