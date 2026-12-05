@@ -805,6 +805,60 @@ body:has(.has-commander) #scrim.open{pointer-events:none}
 #commander-term{flex:1;min-height:0;min-width:0;overflow:hidden}
 #commander-term .xterm{height:100%}
 #commander-term:focus-within{outline:2px solid var(--char-claude);outline-offset:2px}
+/* 聊天界面：结构是聊天，颜色和字体沿用两套主题的变量 */
+/* 指挥席正文区和终端一样，两套主题下都是深底（--reading-bg），所以这里把文字颜色固定成暮色那一套，晨曦主题下才读得清。 */
+#commander-chat{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:var(--space-2);
+  --text:#EEF0FA;--muted:#A7A9CC;--faint:#8185AC;--card:rgba(28,30,62,.82);--glass-line:rgba(201,193,236,.16);
+  --line-interactive:#7C84B2;--accent:#7FE3F0;--ok:#7CE4A8;--warn:#F6CB74;--bad:#FF6384;color:var(--text)}
+#commander-chat[hidden]{display:none}
+.chat-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;padding:6px 6px 12px}
+.chat-log:focus-visible{outline:2px solid var(--char-claude);outline-offset:-2px}
+.chat-msg{max-width:68ch;font-size:13px;line-height:1.7;color:var(--text);overflow-wrap:anywhere}
+.chat-user{align-self:flex-end;max-width:88%;padding:8px 12px;border-radius:14px 14px 4px 14px;white-space:pre-wrap;
+  background:color-mix(in srgb,var(--char-claude) 16%,var(--card));border:1px solid color-mix(in srgb,var(--char-claude) 38%,transparent)}
+.chat-claude p{margin:0 0 .7em}.chat-claude>:last-child{margin-bottom:0}
+.chat-claude ul,.chat-claude ol{margin:0 0 .7em;padding-left:1.4em}.chat-claude li{margin:.15em 0}
+.chat-heading{font-size:14px;font-weight:500;color:var(--text)}
+.chat-claude a{color:var(--accent);text-underline-offset:2px}
+.chat-claude code,.chat-tool summary code{font-family:"Cascadia Code",Consolas,monospace;font-size:12px;padding:1px 5px;border-radius:4px;
+  background:color-mix(in srgb,var(--text) 11%,transparent)}
+.chat-code{margin:0 0 .7em;padding:10px 12px;max-height:280px;overflow:auto;border-radius:8px;background:var(--reading-bg);color:#E8EAF6;
+  font-family:"Cascadia Code",Consolas,"Microsoft YaHei UI",monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-code code{padding:0;background:none;font-size:inherit;color:inherit}
+.chat-claude.is-draft::after{content:"";display:inline-block;width:7px;height:7px;margin-left:4px;border-radius:50%;background:var(--char-claude);animation:pulse 1.2s ease-in-out infinite}
+.chat-note{margin:0;align-self:center;max-width:60ch;font-size:12px;line-height:1.6;color:var(--muted);text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-note.is-error{color:var(--bad);text-align:left;align-self:stretch}
+.chat-tool{font-size:12px;color:var(--muted);border-left:2px solid var(--glass-line);padding-left:10px}
+.chat-tool summary{display:flex;align-items:center;gap:8px;min-height:26px;cursor:pointer;list-style:none}
+.chat-tool summary::-webkit-details-marker{display:none}
+.chat-tool summary::before{content:"▸";transition:transform 160ms var(--ease-out)}
+.chat-tool[open] summary::before{transform:rotate(90deg)}
+.chat-tool summary code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.chat-tool-verb{flex:none}.chat-tool-state{flex:none;margin-left:auto;color:var(--faint)}
+.chat-tool.is-orch{border-left-color:var(--accent)}.chat-tool.is-orch .chat-tool-verb{color:var(--accent)}
+.chat-tool.is-error{border-left-color:var(--bad)}.chat-tool.is-error .chat-tool-state{color:var(--bad)}
+.chat-tool .chat-code{margin:6px 0 4px}
+.chat-approval{padding:12px 14px;border:1px solid var(--warn);border-radius:10px;background:color-mix(in srgb,var(--warn) 9%,var(--card));font-size:13px;color:var(--text)}
+.chat-approval:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+.chat-approval h4{margin:0 0 6px;font-size:13px;font-weight:500;color:var(--warn)}
+.chat-approval-about{margin:0 0 8px;color:var(--muted);font-size:12px}
+.chat-reason{display:flex;flex-direction:column;gap:4px;margin:2px 0 10px;font-size:12px;color:var(--muted)}
+.chat-reason input,.chat-other{min-height:30px;padding:4px 8px;border:1px solid var(--line-interactive);border-radius:6px;background:var(--reading-bg);color:#E8EAF6;font:inherit}
+.chat-actions{display:flex;justify-content:flex-end;gap:8px}
+.chat-actions button{min-height:32px;padding:0 14px}
+.chat-approval.is-resolved{border-color:var(--glass-line);background:transparent}
+.chat-approval.is-resolved h4{color:var(--muted)}
+.chat-verdict{margin:6px 0 0;font-size:12px;color:var(--muted)}.chat-verdict.is-allow{color:var(--ok)}.chat-verdict.is-deny{color:var(--bad)}
+.chat-options{margin:0 0 10px;padding:0;border:0;display:flex;flex-direction:column;gap:6px}
+.chat-options legend{padding:0;margin-bottom:6px;line-height:1.6}
+.chat-options label{display:grid;grid-template-columns:auto 1fr;column-gap:8px;align-items:start;cursor:pointer}
+.chat-options small{grid-column:2;color:var(--muted);font-size:12px}
+.chat-form{flex:none;display:flex;align-items:flex-end;gap:8px}
+#chat-input{flex:1;min-width:0;min-height:38px;max-height:168px;resize:none;padding:8px 10px;border:1px solid var(--line-interactive);border-radius:10px;
+  background:var(--reading-bg);color:#E8EAF6;font:inherit;font-size:13px;line-height:1.55}
+#chat-input:focus-visible{outline:2px solid var(--char-claude);outline-offset:1px}
+.chat-form button{flex:none;min-height:38px;padding:0 16px}
+@media (prefers-reduced-motion:reduce){.chat-claude.is-draft::after{animation:none}.chat-tool summary::before{transition:none}}
 .commander-card{position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;overflow:auto;background:var(--reading-bg)}
 .commander-card-inner{display:grid;gap:var(--space-2);width:min(100%,400px);padding:var(--space-6) var(--space-4)}
 .commander-card p,#settings-dialog p{margin:0;color:var(--muted)}
@@ -1384,6 +1438,14 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
     <button class="commander-progress" id="commander-progress" type="button" hidden></button>
     <div class="commander-body">
       <div id="commander-term" aria-label="Claude 终端" hidden></div>
+      <div id="commander-chat" hidden>
+        <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="和 Claude 的对话" tabindex="0"></div>
+        <form class="chat-form" id="chat-form">
+          <textarea id="chat-input" rows="1" aria-label="给 Claude 发消息" placeholder="给 Claude 发消息（Enter 发送，Shift+Enter 换行）"></textarea>
+          <button id="chat-stop" type="button" hidden>停止</button>
+          <button class="btn-primary" id="chat-send" type="submit">发送</button>
+        </form>
+      </div>
       <div class="commander-card" id="commander-card">
         <div class="commander-card-inner">
           <h3 id="commander-card-title" hidden></h3>
@@ -1612,7 +1674,8 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
     </div>
     <label class="settings-field">打开项目后启动 Claude
       <select name="launch_claude">
-        <option value="embedded">内置指挥席（推荐）</option>
+        <option value="chat">聊天界面（推荐）</option>
+        <option value="embedded">内置终端</option>
         <option value="external">外部 Windows Terminal</option>
         <option value="manual">手动启动</option>
       </select>
@@ -1851,7 +1914,7 @@ function projectGlitch() {
 const commanderWindow = new URLSearchParams(location.search).get("view") === "commander";
 const commanderPane = $("commander-pane");
 const commanderDefaultSettings = {
-  restore_last_project:true, launch_claude:"embedded", console_resume:true,
+  restore_last_project:true, launch_claude:"chat", console_resume:true,
   autostart_tray:false, console_width:420, close_behavior:"ask",
   auto_model:false, theme:"twilight", starfield:"dynamic", vram:"standard"
 };
@@ -1869,7 +1932,7 @@ const commanderLines = {
 const commander = {
   open:commanderWindow, desktopOpenInitialized:false,
   settings:{...commanderDefaultSettings}, width:420, project:null, pinned:false, held:false, detached:false,
-  summary:null, seq:0, epoch:0, attached:null, session:null, state:null, available:null,
+  summary:null, seq:0, epoch:0, attached:null, session:null, state:null, available:null, kind:"terminal",
   reason:"", error:"", term:null, fit:null, loading:null, busy:false, cancelStart:false, pollTimer:0, polling:false,
   writeQueue:Promise.resolve(), pendingWrites:0, size:null, fitFrame:0, attachAttempt:null,
   lastInput:-Infinity, listenAfter:Infinity, listeningTimer:0, responseAt:0,
@@ -1879,7 +1942,8 @@ const commander = {
 const hasCommanderBridge = () => typeof window.pywebview?.api?.console_poll === "function";
 const commanderBlocked = () => !commanderWindow && (!$("welcome").hidden || !$("state-card").hidden);
 const commanderIsOpen = () => commander.open && !commanderBlocked();
-const commanderFocused = () => $("commander-term").contains(document.activeElement);
+const commanderFocused = () => $("commander-term").contains(document.activeElement) ||
+  $("commander-chat").contains(document.activeElement);
 const commanderProtectsInput = () => commanderIsOpen() && (
   commanderFocused() || commander.pendingWrites > 0 || performance.now() - commander.lastInput < 2000
 );
@@ -2078,6 +2142,7 @@ function resetCommanderStream() {
   commander.size = null;
   commander.attached = null;
   commander.term?.write("\x1bc");
+  if (chat.bound) resetCommanderChat();
 }
 
 function setCommanderProject(project) {
@@ -2138,6 +2203,7 @@ function showCommanderFollow(project) {
 
 function focusCommander() {
   if (commander.term && !$("commander-term").hidden && !$("commander-term").inert) commander.term.focus();
+  else if (!$("commander-chat").hidden && !$("commander-chat").inert) $("chat-input").focus();
   else {
     const action = !$("commander-card").hidden && $("commander-card-actions").querySelector("button");
     (action || $(commanderWindow ? "commander-window" : "commander-hide")).focus();
@@ -2309,7 +2375,9 @@ function renderCommander() {
       }]]);
   } else if (stateName === "exited" && (commander.session || commanderSession(project.id) || commander.announced)) {
     setCommanderCard("exited", "本次 Claude 会话已结束",
-      "之前的对话已由 Claude Code 本地保存，可继续上次对话，或开启新会话。",
+      commander.kind === "chat" && chat.error
+        ? "会话没能正常运行：" + chat.error.slice(0, 400) + "\n可以重试；一直不行的话，在「指挥台设置」里把启动方式改成「内置终端」。"
+        : "之前的对话已由 Claude Code 本地保存，可继续上次对话，或开启新会话。",
       [["继续上次对话", () => restart(true)], ["开启新会话", () => restart(false)]]);
   } else if (stateName === "starting" || commander.busy || !commander.attached && commanderSession(project.id)?.alive) busyCard();
   else if (!commander.session && !commanderSession(project.id)?.alive) {
@@ -2320,14 +2388,18 @@ function renderCommander() {
     } else {
       setCommanderCard("manual", "指挥席待命", "启动 Claude 后即可在当前项目里对话。", [["启动 Claude", start]]);
     }
-  } else if (!commander.term) busyCard();
+  } else if (commander.kind === "chat" ? !chat.open : !commander.term) busyCard();
   else setCommanderCard("");
 
   const terminal = desktop && !!project && (commanderSession(project.id)?.alive || !!commander.session) &&
     !unavailable && !commander.error && stateName !== "exited";
-  $("commander-term").hidden = !terminal;
-  $("commander-term").inert = !terminal || !!offProject;
-  if (terminal && stateName === "starting" && commander.term && !offProject) setCommanderCard("");
+  const chatting = commander.kind === "chat";
+  $("commander-term").hidden = !terminal || chatting;
+  $("commander-term").inert = !terminal || chatting || !!offProject;
+  $("commander-chat").hidden = !terminal || !chatting || !chat.open;
+  $("commander-chat").inert = !terminal || !chatting || !!offProject;
+  if (chatting && chat.bound) paintChatControls();
+  if (terminal && stateName === "starting" && (chatting ? chat.open : commander.term) && !offProject) setCommanderCard("");
   $("commander-chips").hidden = !terminal;
   for (const button of $("commander-chips").children) {
     button.disabled = commander.busy || commander.attached !== project?.id || !["ready","listening"].includes(stateName);
@@ -2471,6 +2543,377 @@ async function withCommanderProject(id, action) {
   return action();
 }
 
+/* ── 指挥席 · 聊天界面 ─────────────────────────────
+   消息来自 chat.py 的事件流（window.pywebview.api.chat_poll）。模型输出一律用 textContent / DOM 节点拼出来，
+   不把它当 HTML 解析。确认卡上没有默认聚焦的「允许」按钮，免得按一下回车就放行。 */
+const chat = {open:false, bound:false, seq:0, epoch:0, polling:false, timer:0, draft:null, draftText:"",
+  draftFrame:0, tools:new Map(), cards:new Map(), error:""};
+const chatLog = () => $("chat-log");
+function chatNode(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+function chatInline(text, parent) {
+  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) parent.append(text.slice(last, match.index));
+    const token = match[0];
+    if (token[0] === "`") parent.append(chatNode("code", "", token.slice(1, -1)));
+    else if (token[0] === "*") parent.append(chatNode("strong", "", token.slice(2, -2)));
+    else {
+      const split = token.indexOf("](");
+      const link = chatNode("a", "", token.slice(1, split));
+      link.href = token.slice(split + 2, -1);
+      link.target = "_blank";
+      link.rel = "noreferrer noopener";
+      parent.append(link);
+    }
+    last = match.index + token.length;
+  }
+  if (last < text.length) parent.append(text.slice(last));
+}
+function chatMarkdown(text) {
+  const out = document.createDocumentFragment();
+  const parts = String(text).split(/^```([^\n]*)\n?/m);
+  // split 带捕获组：偶数位是正文，之后每两项是（语言, 代码或正文）交替
+  let inCode = false;
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) { inCode = !inCode; continue; }
+    const body = parts[i];
+    if (!body) continue;
+    if (inCode) {
+      const pre = chatNode("pre", "chat-code");
+      pre.append(chatNode("code", "", body.replace(/\n$/, "")));
+      out.append(pre);
+      continue;
+    }
+    let list = null, para = [];
+    const flush = () => {
+      if (para.length) {
+        const p = chatNode("p");
+        chatInline(para.join("\n"), p);
+        out.append(p);
+        para = [];
+      }
+    };
+    for (const line of body.split("\n")) {
+      const heading = /^(#{1,4})\s+(.*)$/.exec(line), item = /^\s*(?:[-*]|\d+[.)])\s+(.*)$/.exec(line);
+      if (heading) {
+        flush(); list = null;
+        const h = chatNode("p", "chat-heading");
+        chatInline(heading[2], h);
+        out.append(h);
+      } else if (item) {
+        flush();
+        const ordered = /^\s*\d/.test(line);
+        if (!list || list.tagName !== (ordered ? "OL" : "UL")) { list = chatNode(ordered ? "ol" : "ul"); out.append(list); }
+        const li = chatNode("li");
+        chatInline(item[1], li);
+        list.append(li);
+      } else if (!line.trim()) { flush(); list = null; }
+      else { list = null; para.push(line); }
+    }
+    flush();
+  }
+  return out;
+}
+function chatAppend(node) {
+  const log = chatLog();
+  const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+  log.append(node);
+  if (stick) log.scrollTop = log.scrollHeight;
+  return node;
+}
+function chatScrollIfNear() {
+  const log = chatLog();
+  if (log.scrollHeight - log.scrollTop - log.clientHeight < 140) log.scrollTop = log.scrollHeight;
+}
+function chatNote(text, className = "") {
+  return chatAppend(chatNode("p", "chat-note " + className, text));
+}
+function chatToolLabel(name, input) {
+  const first = value => String(value || "").split("\n")[0];
+  const short = (value, n = 72) => { value = first(value); return value.length > n ? value.slice(0, n) + "…" : value; };
+  const file = value => String(value || "").split(/[\\/]/).pop();
+  if (name === "Bash") {
+    const command = first(input.command);
+    const orch = /(?:^|\s|[\\/])orch(?:\.py)?\s+(dispatch|plan|run|review|wait|status|quota|doctor)\b/.exec(command);
+    return [orch ? "调度" : "运行", short(command), !!orch];
+  }
+  if (name === "Read") return ["读取", file(input.file_path), false];
+  if (name === "Write") return ["写入", file(input.file_path), false];
+  if (name === "Edit" || name === "MultiEdit" || name === "NotebookEdit") return ["修改", file(input.file_path || input.notebook_path), false];
+  if (name === "Glob" || name === "Grep") return ["搜索", short(input.pattern), false];
+  if (name === "Task" || name === "Agent") return ["子代理", short(input.description || input.prompt), false];
+  if (name === "TodoWrite") return ["更新任务清单", "", false];
+  if (name === "WebFetch" || name === "WebSearch") return ["上网", short(input.url || input.query), false];
+  return [name || "工具", "", false];
+}
+function chatInputText(name, input) {
+  if (name === "Bash") return String(input.command || "") + (input.description ? "\n\n# " + input.description : "");
+  if (name === "Write") return String(input.file_path || "") + "\n\n" + String(input.content ?? "");
+  if (name === "Edit") {
+    return String(input.file_path || "") + "\n\n" +
+      String(input.old_string ?? "").split("\n").map(line => "- " + line).join("\n") + "\n" +
+      String(input.new_string ?? "").split("\n").map(line => "+ " + line).join("\n");
+  }
+  return JSON.stringify(input, null, 2);
+}
+function chatTool(block) {
+  const [verb, detail, isOrch] = chatToolLabel(block.name, block.input || {});
+  const row = chatNode("details", "chat-tool" + (isOrch ? " is-orch" : ""));
+  const summary = chatNode("summary");
+  summary.append(chatNode("span", "chat-tool-verb", verb));
+  if (detail) summary.append(chatNode("code", "", detail));
+  summary.append(chatNode("span", "chat-tool-state", "进行中"));
+  row.append(summary, chatNode("pre", "chat-code", chatInputText(block.name, block.input || {})));
+  chat.tools.set(block.id, row);
+  chatAppend(row);
+}
+function chatResolveCard(id, text, className) {
+  const card = chat.cards.get(id);
+  if (!card) return;
+  chat.cards.delete(id);
+  card.querySelectorAll("button,input,textarea").forEach(control => control.remove());
+  card.querySelectorAll(".chat-actions,.chat-reason,.chat-options").forEach(node => node.remove());
+  card.classList.add("is-resolved");
+  card.append(chatNode("p", "chat-verdict " + (className || ""), text));
+}
+async function chatDecide(id, allow, message, answers) {
+  const card = chat.cards.get(id);
+  const project = commander.project?.id;
+  card?.querySelectorAll("button").forEach(button => { button.disabled = true; });
+  try {
+    await withCommanderProject(project, () => commanderApi("chat_decide", id, allow, message || "", answers || null));
+  } catch (e) {
+    card?.querySelectorAll("button").forEach(button => { button.disabled = false; });
+    showToast("这次回答没有送到 Claude，请再试一次");
+  }
+}
+function chatApproval(event) {
+  const card = chatNode("section", "chat-approval");
+  card.tabIndex = -1;
+  card.setAttribute("aria-label", "需要你确认：" + event.tool);
+  card.append(chatNode("h4", "", "需要你确认 · " + chatToolLabel(event.tool, event.input || {})[0]));
+  const about = event.description || event.title || (event.blocked_path ? "涉及路径：" + event.blocked_path : "");
+  if (about) card.append(chatNode("p", "chat-approval-about", about));
+  card.append(chatNode("pre", "chat-code", chatInputText(event.tool, event.input || {})));
+  const reason = chatNode("label", "chat-reason", "拒绝的话，可以告诉 Claude 原因（可不填）");
+  const input = chatNode("input");
+  input.type = "text";
+  input.maxLength = 500;
+  reason.append(input);
+  const actions = chatNode("div", "chat-actions");
+  const deny = chatNode("button", "", "拒绝"), allow = chatNode("button", "btn-primary", "允许这一次");
+  deny.type = allow.type = "button";
+  deny.onclick = () => chatDecide(event.id, false, input.value);
+  allow.onclick = () => chatDecide(event.id, true);
+  actions.append(deny, allow);
+  card.append(reason, actions);
+  chat.cards.set(event.id, card);
+  chatAppend(card);
+  chatLog().scrollTop = chatLog().scrollHeight;
+}
+function chatQuestion(event) {
+  const card = chatNode("section", "chat-approval chat-question");
+  card.tabIndex = -1;
+  card.append(chatNode("h4", "", "Claude 想问你"));
+  const fields = [];
+  for (const question of event.questions || []) {
+    const group = chatNode("fieldset", "chat-options");
+    group.append(chatNode("legend", "", question.question || ""));
+    const name = "chat-q-" + event.id + "-" + fields.length;
+    const controls = [];
+    for (const option of question.options || []) {
+      const label = chatNode("label");
+      const box = chatNode("input");
+      box.type = question.multiSelect ? "checkbox" : "radio";
+      box.name = name;
+      box.value = option.label || "";
+      label.append(box, chatNode("span", "", option.label || ""));
+      if (option.description) label.append(chatNode("small", "", option.description));
+      group.append(label);
+      controls.push(box);
+    }
+    const other = chatNode("input", "chat-other");
+    other.type = "text";
+    other.placeholder = "其他（自己写）";
+    other.maxLength = 500;
+    other.setAttribute("aria-label", "其他回答");
+    group.append(other);
+    card.append(group);
+    fields.push({question, controls, other});
+  }
+  const actions = chatNode("div", "chat-actions");
+  const skip = chatNode("button", "", "先不回答"), send = chatNode("button", "btn-primary", "回答");
+  skip.type = send.type = "button";
+  skip.onclick = () => chatDecide(event.id, false, "用户暂时不想回答这个问题");
+  send.onclick = () => {
+    const answers = {};
+    for (const {question, controls, other} of fields) {
+      const picked = controls.filter(control => control.checked).map(control => control.value);
+      const typed = other.value.trim();
+      const value = typed ? (question.multiSelect ? [...picked, typed].join(", ") : typed) : picked.join(", ");
+      if (!value) { showToast("还有问题没有选"); return; }
+      answers[question.question] = value;
+    }
+    chatDecide(event.id, true, "", answers);
+  };
+  actions.append(skip, send);
+  card.append(actions);
+  chat.cards.set(event.id, card);
+  chatAppend(card);
+  chatLog().scrollTop = chatLog().scrollHeight;
+}
+function chatDropDraft() {
+  cancelAnimationFrame(chat.draftFrame);
+  chat.draftFrame = 0;
+  chat.draft?.remove();
+  chat.draft = null;
+  chat.draftText = "";
+}
+function renderChatEvent(event) {
+  $("chat-empty")?.remove();
+  if (event.type === "user") {
+    chatDropDraft();
+    chatAppend(chatNode("div", "chat-msg chat-user", event.text));
+    chatLog().scrollTop = chatLog().scrollHeight;
+  } else if (event.type === "delta") {
+    if (!chat.draft) chat.draft = chatAppend(chatNode("div", "chat-msg chat-claude is-draft"));
+    chat.draftText += event.text;
+    if (!chat.draftFrame) chat.draftFrame = requestAnimationFrame(() => {
+      chat.draftFrame = 0;
+      if (!chat.draft) return;
+      chat.draft.replaceChildren(chatMarkdown(chat.draftText));
+      chatScrollIfNear();
+    });
+  } else if (event.type === "assistant") {
+    chatDropDraft();
+    for (const block of event.blocks || []) {
+      if (block.type === "text") chatAppend(chatNode("div", "chat-msg chat-claude")).append(chatMarkdown(block.text));
+      else if (block.type === "tool_use") chatTool(block);
+    }
+  } else if (event.type === "tool_result") {
+    const row = chat.tools.get(event.tool_use_id);
+    if (row) {
+      chat.tools.delete(event.tool_use_id);
+      row.classList.toggle("is-error", !!event.is_error);
+      row.querySelector(".chat-tool-state").textContent = event.is_error ? "出错" : "完成";
+      if (event.text) row.append(chatNode("pre", "chat-code chat-tool-output", event.text));
+    }
+  } else if (event.type === "approval") chatApproval(event);
+  else if (event.type === "question") chatQuestion(event);
+  else if (event.type === "approval_done") {
+    if (event.behavior === "allow") chatResolveCard(event.id, event.answers ? "已回答" : "已允许这一次", "is-allow");
+    else if (event.behavior === "deny") chatResolveCard(event.id, "已拒绝" + (event.message ? "：" + event.message : ""), "is-deny");
+    else chatResolveCard(event.id, "已取消", "");
+  } else if (event.type === "result") {
+    chatDropDraft();
+    for (const row of chat.tools.values()) row.querySelector(".chat-tool-state").textContent = "已结束";
+    chat.tools.clear();
+    if (event.is_error && event.text) chatNote(event.text, "is-error");
+  } else if (event.type === "note") chatNote(event.text);
+  else if (event.type === "error") { chat.error = event.text; chatNote(event.text, "is-error"); }
+  else if (event.type === "init" && event.model) chatNote("已连接 Claude · " + event.model);
+  else if (event.type === "exit") { chatDropDraft(); chatNote("会话已结束"); }
+}
+function resetCommanderChat() {
+  chat.epoch++;
+  chat.seq = 0;
+  chat.error = "";
+  chatDropDraft();
+  chat.tools.clear();
+  chat.cards.clear();
+  const empty = chatNode("p", "chat-note", "说出你的需求。Claude 会按项目里 CLAUDE.md 的流程出方案、派活和验收；需要你确认的操作会在这里等你点。");
+  empty.id = "chat-empty";
+  chatLog().replaceChildren(empty);
+}
+function scheduleChatPoll(delay = 0) {
+  clearTimeout(chat.timer);
+  if (chat.open && commanderIsOpen() && hasCommanderBridge() && commander.project && !chat.polling && !document.hidden) {
+    chat.timer = setTimeout(pollChat, delay);
+  }
+}
+async function pollChat() {
+  if (chat.polling || commander.kind !== "chat") return;
+  chat.polling = true;
+  const epoch = chat.epoch, project = commander.project?.id;
+  let delay = 30;
+  try {
+    const result = await commanderApi("chat_poll", chat.seq, 800);
+    if (epoch !== chat.epoch || project !== commander.project?.id) return;
+    if (!result.chat || result.project_id !== project) { delay = 500; return; }
+    if (result.reset) {
+      resetCommanderChat();
+      for (const event of result.events) renderChatEvent(event);
+      chat.seq = result.seq;
+      return;
+    }
+    for (const event of result.events) renderChatEvent(event);
+    chat.seq = result.seq;
+    if (result.state === "exited") delay = 600;
+  } catch (e) {
+    delay = 900;
+  } finally {
+    chat.polling = false;
+    scheduleChatPoll(delay);
+  }
+}
+async function sendChat(text) {
+  text = String(text || "").trim();
+  const project = commander.project?.id;
+  if (!text || !project || commander.attached !== project) return false;
+  try {
+    await withCommanderProject(project, () => commanderApi("chat_send", text));
+    commander.lastInput = performance.now();
+    return true;
+  } catch (e) {
+    showToast("消息没有发出去，请检查会话状态");
+    return false;
+  }
+}
+function growChatInput() {
+  const input = $("chat-input");
+  input.style.height = "auto";
+  input.style.height = Math.min(168, input.scrollHeight + 2) + "px";
+}
+function paintChatControls() {
+  const working = ["responding","awaiting_approval"].includes(commander.state);
+  $("chat-stop").hidden = commander.state !== "responding";
+  $("chat-send").disabled = commander.attached !== commander.project?.id || commander.state === "starting";
+  $("chat-input").placeholder = working ? "Claude 正在处理，也可以现在补充说明…" : "给 Claude 发消息（Enter 发送，Shift+Enter 换行）";
+}
+function openCommanderChat() {
+  if (!chat.bound) {
+    chat.bound = true;
+    const form = $("chat-form"), input = $("chat-input");
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const text = input.value;
+      if (!text.trim()) return;
+      input.value = "";
+      growChatInput();
+      if (!await sendChat(text)) { input.value = text; growChatInput(); }
+    });
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+    input.addEventListener("input", growChatInput);
+    $("chat-stop").onclick = () => commanderApi("chat_interrupt").catch(() => showToast("没能打断，请再试一次"));
+    resetCommanderChat();
+  }
+  if (!chat.open) {
+    chat.open = true;
+    scheduleChatPoll();
+  }
+}
+
 function scheduleCommanderPoll(delay = 0) {
   clearTimeout(commander.pollTimer);
   if (commanderIsOpen() && desktopUI && hasCommanderBridge() && commander.project &&
@@ -2520,9 +2963,13 @@ async function pollCommander() {
     if (result.available && (result.state !== "exited" || result.seq > 0 || summary?.started_at)) {
       commander.attached = project.id;
       commander.session = summary?.started_at || commander.session || project.id;
+      commander.kind = result.kind || "terminal";
       setCommanderState(result.state);
       renderCommander();
-      if (result.state !== "exited" || result.data) {
+      if (commander.kind === "chat") {
+        if (result.state !== "exited") openCommanderChat();
+        scheduleChatPoll();
+      } else if (result.state !== "exited" || result.data) {
         await openCommanderTerminal();
         if (epoch !== commander.epoch) return;
         if (result.data) commander.term.write(result.data);
@@ -2727,7 +3174,19 @@ function bindCommander() {
   };
   $("commander-chips").onclick = event => {
     const button = event.target.closest("button[data-command]");
-    if (!button || button.disabled || !commander.term) return;
+    if (!button || button.disabled) return;
+    if (commander.kind === "chat") {
+      if (button.hasAttribute("data-submit")) sendChat(button.dataset.command);
+      else {
+        const input = $("chat-input");
+        input.value = button.dataset.command;
+        growChatInput();
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      }
+      return;
+    }
+    if (!commander.term) return;
     commander.term.focus();
     if (button.hasAttribute("data-submit") && button.dataset.command === "/compact") {
       writeCommander("/compact\r");
@@ -2748,6 +3207,7 @@ function bindCommander() {
   document.addEventListener("visibilitychange", () => {
     commander.size = null;
     scheduleCommanderPoll();
+    scheduleChatPoll();
     scheduleCommanderFit();
   });
   new ResizeObserver(scheduleCommanderFit).observe($("commander-term"));

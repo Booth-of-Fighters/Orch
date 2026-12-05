@@ -44,6 +44,7 @@ def windows_version(filename, description):
 winpty_datas, winpty_binaries, winpty_hiddenimports = collect_all("winpty", include_py_files=False)
 
 hiddenimports = [
+    "chat",
     "console",
     "webview.platforms.edgechromium",
     "webview.platforms.winforms",

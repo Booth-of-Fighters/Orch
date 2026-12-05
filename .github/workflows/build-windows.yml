@@ -46,7 +46,8 @@ jobs:
           PYTHONUTF8: '1'
         run: >
           python -m unittest -v
-          tests.test_accounts tests.test_closing tests.test_console tests.test_console_api tests.test_console_ui
+          tests.test_accounts tests.test_chat tests.test_chat_ui tests.test_closing
+          tests.test_console tests.test_console_api tests.test_console_ui
           tests.test_dashboard tests.test_desktop_core tests.test_desktop_shell
           tests.test_follow tests.test_glass_ui tests.test_history tests.test_lanes
           tests.test_privacy_scan tests.test_release tests.test_skills_note tests.test_threads
