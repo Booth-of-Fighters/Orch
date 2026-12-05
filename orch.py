@@ -429,12 +429,14 @@ _SETTING_DEFAULTS = {
     "auto_model": False,
     "theme": "twilight",
     "starfield": "dynamic",
+    "vram": "standard",
 }
 _SETTING_CHOICES = {
     "launch_claude": ("embedded", "external", "manual"),
     "close_behavior": ("ask", "tray", "quit"),
     "theme": ("twilight", "lumen"),
     "starfield": ("dynamic", "static", "off"),
+    "vram": ("standard", "saver"),      # saver：工作区面板不模糊背景，星图按 100% 分辨率画
 }
 _XTERM_ASSETS = {
     f"/assets/vendor/xterm/{name}": content_type

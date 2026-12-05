@@ -1186,6 +1186,10 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
   --panel-work:rgba(249,248,253,.74);
   --panel-atmos:rgba(250,248,255,.50);
 }
+/* 省显存档：工作层（泳道、任务视图、事件流）不再模糊背景，这是页面上最大的一块模糊面积。
+   没有模糊后星星会原样透上来，所以底色调实一点，正文对比不降。氛围层的模糊不动。 */
+:root[data-vram="saver"]{--work-blur:none;--panel-work:rgba(18,18,40,.82)}
+:root[data-vram="saver"][data-theme="lumen"]{--panel-work:rgba(249,248,253,.86)}
 .stage{gap:18px;padding:18px 20px}
 .rail,.console{gap:18px}
 .lanes{gap:16px}
@@ -1640,6 +1644,11 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
         <span id="starfield-label">代码星图背景</span>
         <div class="settings-options"><label><input type="radio" name="starfield" value="dynamic" checked>动态漂浮（自动省电）</label><label><input type="radio" name="starfield" value="static">静态星图</label><label><input type="radio" name="starfield" value="off">关闭</label></div>
       </div>
+      <div class="settings-field" role="group" aria-labelledby="vram-label" aria-describedby="vram-help">
+        <span id="vram-label">显存占用</span>
+        <div class="settings-options"><label><input type="radio" name="vram" value="standard" checked>标准（默认）</label><label><input type="radio" name="vram" value="saver">省显存</label></div>
+        <p id="vram-help">省显存：泳道、任务视图和事件流不再模糊背景，星图按 100% 分辨率绘制。观感略有变化，文字一样清楚。</p>
+      </div>
     </fieldset>
     <div class="settings-field">
       <label class="settings-check"><input class="settings-switch" type="checkbox" role="switch" name="auto_model" aria-describedby="auto-model-help auto-model-off">自动按任务大小选模型</label>
@@ -1844,7 +1853,7 @@ const commanderPane = $("commander-pane");
 const commanderDefaultSettings = {
   restore_last_project:true, launch_claude:"embedded", console_resume:true,
   autostart_tray:false, console_width:420, close_behavior:"ask",
-  auto_model:false, theme:"twilight", starfield:"dynamic"
+  auto_model:false, theme:"twilight", starfield:"dynamic", vram:"standard"
 };
 const commanderLabels = {
   starting:"正在唤醒 Claude…", ready:"待命 · 可直接输入指令", listening:"倾听中",
@@ -1965,6 +1974,12 @@ function toggleTheme(event) {
     showToast("保存设置失败，请重试");
   });
 }
+function applyVram(mode) {
+  const saver = mode === "saver";
+  if (saver) document.documentElement.dataset.vram = "saver";
+  else delete document.documentElement.dataset.vram;
+  starfield.setSaver(saver);
+}
 async function readCommanderSettings() {
   const revision = settingsRevision;
   await settingsWrite;
@@ -1975,6 +1990,7 @@ async function readCommanderSettings() {
   setCommanderWidth(commander.settings.console_width);
   setTheme(commander.settings.theme);
   starfield.setMode(commander.settings.starfield);
+  applyVram(commander.settings.vram);
   return commander.settings;
 }
 
@@ -2032,6 +2048,7 @@ async function submitSettings(event) {
       setTheme(changes.theme, {x:button.x + button.width / 2, y:button.y + button.height / 2});
     }
     if ("starfield" in changes) starfield.setMode(changes.starfield);
+    if ("vram" in changes) applyVram(changes.vram);
     if ("auto_model" in changes) showToast(changes.auto_model
       ? "已开启自动选模型，后续派活将按任务大小省流分配"
       : "已关闭自动选模型，恢复使用各角色默认模型");
@@ -5205,11 +5222,12 @@ const starfield = (() => {
   let stars = [], links = [], freeLinks = [], effects = [], mode = "dynamic", throttled = 0, slow = 0;
   let width = 0, height = 0, pixelRatio = 1, frame = 0, lastTick = 0, drawnAt = 0, activeAt = 0;
   let nextSymbolAt = 0, palette = {}, paletteDirty = true, geometryDirty = true, suspended = false;
-  let released = false, hostHidden = false;
+  let released = false, hostHidden = false, saver = false;
   const visible = () => !document.hidden && !suspended && !hostHidden && !commanderWindow && innerWidth > 0 && innerHeight > 0;
   // 画布按屏幕的真实缩放比例建，不再向上取整到 2 倍（125% 缩放时原来要多占一倍半的显存）。
   // 取到 1/8 的整数倍：图集的格子是 56×24，这样格子边界落在整像素上。
-  const backingRatio = () => Math.ceil(clamp(devicePixelRatio,1,2) * 8) / 8;
+  // 省显存档固定按 100% 画：高缩放屏上字符星会略软一点，画布小到原来的几分之一。
+  const backingRatio = () => saver ? 1 : Math.ceil(clamp(devicePixelRatio,1,2) * 8) / 8;
   // 看不见的时候把画布和图集占的显存还回去。星星的位置留着，回来时原样重画。
   function release() {
     if (released) return;
@@ -5433,8 +5451,8 @@ const starfield = (() => {
     canvas.hidden = mode === "off" || !ctx || !ink;
     if (canvas.hidden || !visible()) { if (ctx && ink) release(); return; }
     const ratio = backingRatio();
-    const resized = width !== innerWidth || height !== innerHeight || pixelRatio !== ratio;
-    if (resized || released) {
+    const resized = width !== innerWidth || height !== innerHeight;
+    if (resized || released || pixelRatio !== ratio) {
       width = innerWidth;
       height = innerHeight;
       pixelRatio = ratio;
@@ -5509,6 +5527,12 @@ const starfield = (() => {
       sync();
     },
     motionChanged() { effects = []; sync(); },
+    setSaver(flag) {
+      flag = !!flag;
+      if (saver === flag) return;
+      saver = flag;
+      sync();
+    },
     // 桌面外壳在窗口最小化、进托盘、再回来时调用（window.orchDesk.windowHidden）。
     hostHidden(flag) {
       flag = !!flag;

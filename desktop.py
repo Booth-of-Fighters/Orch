@@ -482,6 +482,48 @@ def _evaluate_js_async(window, script: str, name: str = "orch-js") -> None:
     threading.Thread(target=run, daemon=True, name=name).start()
 
 
+_memory_target_warned = False
+
+
+def _set_webview_memory_target(window, low: bool) -> bool:
+    """窗口看不见时请 WebView2 把内存占用目标调低，回来时调回正常。返回这次有没有把请求交出去。
+
+    走的是 WebView2 自己的 MemoryUsageTargetLevel（微软文档：尽力而为，脚本照常运行；
+    回到前台时要由应用自己调回 Normal）。要穿过 pywebview 去拿底层控件，拿不到、版本不支持、
+    设置失败都只记一次日志，不影响别的功能。用 BeginInvoke 投递到窗口线程，不等结果，所以不会卡住调用方。
+    """
+    global _memory_target_warned
+    if os.name != "nt" or window is None:
+        return False
+    try:
+        form = getattr(window, "native", None)
+        control = getattr(getattr(form, "browser", None), "webview", None)
+        if form is None or control is None:
+            return False
+        import clr  # noqa: F401  pythonnet；pywebview 已经加载过，这里只是保证下面两行能导入
+        from System import Action
+        from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level
+
+        def apply():
+            global _memory_target_warned
+            try:
+                core = control.CoreWebView2
+                if core is not None:
+                    core.MemoryUsageTargetLevel = Level.Low if low else Level.Normal
+            except Exception as exc:       # 在窗口线程里抛出去会弹未处理异常，必须就地吞掉
+                if not _memory_target_warned:
+                    _memory_target_warned = True
+                    _log(f"调整 WebView2 内存目标失败：{exc}")
+
+        form.BeginInvoke(Action(apply))
+        return True
+    except Exception as exc:
+        if not _memory_target_warned:
+            _memory_target_warned = True
+            _log(f"调整 WebView2 内存目标失败：{exc}")
+        return False
+
+
 def _same_path(a, b) -> bool:
     try:
         return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
@@ -983,6 +1025,15 @@ class Shell:
         script = ("window.orchDesk && window.orchDesk.windowHidden && "
                   f"window.orchDesk.windowHidden({'true' if hidden else 'false'})")
         _evaluate_js_async(self.window, script, "orch-window-visibility")
+        self._memory_low = _set_webview_memory_target(self.window, hidden) and hidden
+
+    def restore_memory_target_if_visible(self, focused: bool):
+        """保险：窗口已经在前台，内存目标却还是低档（某条显示窗口的路径没通知到）时调回来。"""
+        if focused and getattr(self, "_memory_low", False):
+            self._memory_low = False
+            _set_webview_memory_target(self.window, False)
+            _evaluate_js_async(self.window, "window.orchDesk && window.orchDesk.windowHidden && "
+                               "window.orchDesk.windowHidden(false)", "orch-window-visibility")
 
     def _show_window(self, window, hwnd=None):
         if window is None:
@@ -1541,6 +1592,7 @@ class Tray:
         except Exception:
             pass
         focused = _foreground_is(shell.hwnd)
+        shell.restore_memory_target_if_visible(focused)
         if shell.console_window is not None and not focused:
             focused = _foreground_is(_find_hwnd(shell.console_window))
         if self._notify_approval(pending, focused):

@@ -96,5 +96,77 @@ class NotifyWindowHiddenTest(unittest.TestCase):
         self.assertIn('getattr(self.window.events, "minimized", None)', source)
 
 
+class SaverSettingTest(unittest.TestCase):
+    def test_backend_accepts_the_setting(self):
+        import orch
+        self.assertEqual(orch._SETTING_DEFAULTS["vram"], "standard")      # 默认保持原来的观感
+        self.assertTrue(orch._valid_setting("vram", "saver"))
+        self.assertTrue(orch._valid_setting("vram", "standard"))
+        self.assertFalse(orch._valid_setting("vram", "off"))
+        self.assertFalse(orch._valid_setting("vram", True))
+
+    def test_settings_dialog_has_the_field(self):
+        self.assertRegex(HTML, r'<input type="radio" name="vram" value="standard" checked>')
+        self.assertRegex(HTML, r'<input type="radio" name="vram" value="saver">')
+        self.assertRegex(HTML, r'vram:"standard"')                       # 页面默认值和后端一致
+        self.assertIn('if ("vram" in changes) applyVram(changes.vram);', HTML)
+        self.assertIn("applyVram(commander.settings.vram);", HTML)
+
+    def test_saver_only_touches_the_work_layer_and_the_starfield(self):
+        rule = re.search(r':root\[data-vram="saver"\]\{([^}]*)\}', HTML).group(1)
+        self.assertIn("--work-blur:none", rule)
+        self.assertNotIn("--glass-blur", rule)                            # 氛围层（顶栏、播报条、驾驶舱）的模糊不动
+        self.assertNotIn("--glass-float-blur", rule)
+        self.assertRegex(HTML, r"const backingRatio = \(\) => saver \? 1 : ")
+        # 底色调实，弥补没有模糊：两套主题都要有
+        self.assertRegex(rule, r"--panel-work:rgba\(18,18,40,\.8\d\)")
+        self.assertRegex(HTML, r':root\[data-vram="saver"\]\[data-theme="lumen"\]\{--panel-work:rgba\(249,248,253,\.8\d\)\}')
+
+    def test_changing_only_the_ratio_keeps_the_stars(self):
+        self.assertIn("const resized = width !== innerWidth || height !== innerHeight;", HTML)
+        self.assertIn("if (resized || released || pixelRatio !== ratio) {", HTML)
+
+
+class MemoryTargetTest(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self._orig = desktop._set_webview_memory_target
+        desktop._set_webview_memory_target = lambda window, low: self.calls.append(low) or True
+        self._orig_js = desktop._evaluate_js_async
+        desktop._evaluate_js_async = lambda *a, **k: None
+
+    def tearDown(self):
+        desktop._set_webview_memory_target = self._orig
+        desktop._evaluate_js_async = self._orig_js
+
+    def test_low_when_hidden_normal_when_back(self):
+        shell = SimpleNamespace(window=object())
+        desktop.Shell._notify_window_hidden(shell, True)
+        self.assertEqual((self.calls, shell._memory_low), ([True], True))
+        desktop.Shell._notify_window_hidden(shell, False)
+        self.assertEqual((self.calls, shell._memory_low), ([True, False], False))
+
+    def test_safety_net_restores_once_when_the_window_is_in_front(self):
+        shell = SimpleNamespace(window=object(), _memory_low=True)
+        desktop.Shell.restore_memory_target_if_visible(shell, False)      # 不在前台：不动
+        self.assertEqual(self.calls, [])
+        desktop.Shell.restore_memory_target_if_visible(shell, True)
+        desktop.Shell.restore_memory_target_if_visible(shell, True)       # 第二次不重复设
+        self.assertEqual((self.calls, shell._memory_low), ([False], False))
+
+    def test_real_function_is_harmless_without_a_webview(self):
+        real = self._orig
+        self.assertIs(real(None, True), False)
+        self.assertIs(real(SimpleNamespace(), True), False)               # 没有 native：不是 pywebview 的窗口
+        self.assertIs(real(SimpleNamespace(native=SimpleNamespace(browser=None)), False), False)
+
+    def test_request_is_posted_not_awaited(self):
+        source = (ROOT / "desktop.py").read_text(encoding="utf-8")
+        body = source[source.index("def _set_webview_memory_target"):source.index("def _same_path")]
+        self.assertIn("form.BeginInvoke(Action(apply))", body)            # 投递，不等结果
+        self.assertNotIn("form.Invoke(", body)
+        self.assertNotIn("evaluate_js", body)
+
+
 if __name__ == "__main__":
     unittest.main()
