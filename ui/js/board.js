@@ -237,7 +237,13 @@ const OUTCOME = {
   noreceipt:["结束了但没写回执","?"], handed:["额度用完，已交接","↪"],
   failed:["执行受挫","✕"], lost:["进程失联","✕"], stopped:["已手动中止","■"]
 };
-let boardView = lsGet("orch.boardView") === "tasks" ? "tasks" : "agents";
+const storedBoardView = lsGet("orch.boardView");
+let boardView = ["agents", "tasks", "events"].includes(storedBoardView) ? storedBoardView : "agents";
+let laneView = boardView === "tasks" ? "tasks" : "agents";
+let sideEvents = lsGet("orch.sideEvents") === "1";
+let unreadEvents = "";
+const eventsTab = $("view-seg").querySelector('[data-view="events"]');
+const sideEventsToggle = $("side-events-toggle");
 function fmtSec(s) {
   if (!s) return "";
   if (s >= 3600) return Math.floor(s / 3600) + "h" + pad2(Math.floor((s % 3600) / 60)) + "m";
@@ -250,38 +256,38 @@ function stepWidth(s) {
   const sec = a && b ? Math.max(0, (b - a) / 1000) : 0;
   return Math.round(Math.min(190, Math.max(92, 54 + 21 * Math.log2(1 + sec / 20))));
 }
-let harnessBoardVisible = false;
-const harnessBoardToggle = $("harness-board-toggle");
-function setHarnessBoard(open) {
-  if (open === harnessBoardVisible) return;
-  const outgoing = open ? $(boardView === "tasks" ? "threads" : "lanes") : $("harness-board");
-  tabOut(outgoing, null, 130, "none");
-  harnessBoardVisible = open;
-  window.orchHarness.showBoard(open);
-  applyBoardView(true);
-  animateUI(open ? $("harness-board") : $(boardView === "tasks" ? "threads" : "lanes"),
-    [{opacity:0},{opacity:1}], 180, "--ease-move", 120);
+function eventsTabVisible() {
+  return boardView === "events" && !$("tasks-pane").inert;
 }
-function applyBoardView(harnessChanged = false) {
-  const tasks = boardView === "tasks";
-  const incoming = $(tasks ? "threads" : "lanes"), outgoing = $(tasks ? "lanes" : "threads");
-  const changed = !harnessChanged && !harnessBoardVisible && incoming.hidden && !outgoing.hidden;
-  if (changed) tabOut(outgoing);
-  $("lanes").hidden = tasks || harnessBoardVisible;
-  $("threads").hidden = !tasks || harnessBoardVisible;
-  $("harness-board").hidden = !harnessBoardVisible;
-  harnessBoardToggle.textContent = "对话栏";
-  harnessBoardToggle.title = harnessBoardVisible ? "换回任务泳道（Alt+H）" : "保持立绘不变，把任务泳道换成四栏对话（Alt+H）";
-  harnessBoardToggle.setAttribute("aria-pressed", String(harnessBoardVisible));
+function paintEventBadge() {
+  if (eventsTabVisible()) unreadEvents = "";
+  eventsTab.dataset.unread = unreadEvents;
+  if (unreadEvents) eventsTab.setAttribute("aria-label", unreadEvents === "bad" ? "事件流，有新异常" : "事件流，有新结束记录");
+  else eventsTab.removeAttribute("aria-label");
+}
+function syncSideEvents() {
+  const available = splitStage.dataset.panes === "tasks" && splitStage.clientWidth >= 1080;
+  const side = available && sideEvents && boardView !== "events";
+  if (!available && document.activeElement === sideEventsToggle) $("accounts-open").focus();
+  sideEventsToggle.hidden = !available;
+  sideEventsToggle.setAttribute("aria-pressed", String(side));
+  $("tasks-pane").classList.toggle("has-side-events", side);
+  $("events-panel").hidden = !(side || boardView === "events");
+  $("events-panel-title").hidden = !side;
+  paintEventBadge();
+}
+function applyBoardView(animate = false) {
+  $("lanes").hidden = boardView !== "agents";
+  $("threads").hidden = boardView !== "tasks";
   document.querySelectorAll("#view-seg button").forEach(b => {
-    const on = !harnessBoardVisible && b.dataset.view === boardView;
+    const on = b.dataset.view === boardView;
     b.classList.toggle("on", on);
     b.setAttribute("aria-pressed", String(on));
   });
-  $("view-hint").textContent = !harnessBoardVisible && tasks ? "一行一个任务，从派出到收货" : "";
-  if (tasks && !harnessBoardVisible) renderThreads();
-  moveSegment($("view-seg"));
-  if (changed) tabIn(incoming);
+  $("view-hint").textContent = boardView === "tasks" ? "一行一个任务，从派出到收货" : "";
+  if (boardView === "tasks") renderThreads();
+  syncSideEvents();
+  moveSegment($("view-seg"), animate);
 }
 function renderThreads() {
   const box = $("threads");
@@ -332,47 +338,42 @@ function renderThreads() {
 document.querySelectorAll("#view-seg button").forEach(b => {
   b.onclick = () => {
     boardView = b.dataset.view;
+    if (boardView !== "events") laneView = boardView;
     lsSet("orch.boardView", boardView);
-    if (harnessBoardVisible) setHarnessBoard(false);
-    else applyBoardView();
+    applyBoardView(true);
   };
 });
-harnessBoardToggle.onclick = () => setHarnessBoard(!harnessBoardVisible);
-document.addEventListener("keydown", event => {
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat ||
-      event.key.toLowerCase() !== "h" || document.querySelector("dialog[open]") ||
-      !$("welcome").hidden || !$("state-card").hidden) return;
-  event.preventDefault();
-  if ($("harness-board").contains(document.activeElement)) harnessBoardToggle.focus();
-  setHarnessBoard(!harnessBoardVisible);
-});
+sideEventsToggle.onclick = () => {
+  sideEvents = sideEventsToggle.getAttribute("aria-pressed") !== "true";
+  lsSet("orch.sideEvents", sideEvents ? "1" : "0");
+  if (sideEvents && boardView === "events") {
+    boardView = laneView;
+    lsSet("orch.boardView", boardView);
+  }
+  applyBoardView(true);
+};
 applyBoardView();
 
 /* ── 事件流 ─────────────────────────────────── */
-function renderEvents() {
+function renderEvents(previous) {
   const wf = state.workflow || {commander:"claude"};
   const evs = [];
+  if (!previous) unreadEvents = "";
   for (const r of state.runs) {
     const started = parseTime(r.started || r.created);
     if (started) evs.push({t:started, r, type:"start"});
     const ended = parseTime(r.ended);
-    if (ended) evs.push({t:ended, r, type:"end"});
+    if (ended) {
+      evs.push({t:ended, r, type:"end"});
+      if (previous && previous.get(r.id) !== r.status && !eventsTabVisible()) {
+        if (r.status !== "done" && r.status !== "stopped") unreadEvents = "bad";
+        else if (!unreadEvents) unreadEvents = "end";
+      }
+    }
   }
+  paintEventBadge();
   evs.sort((a, b) => b.t - a.t);
-  const box = $("events");
-  const top = box.scrollTop;
-  if (!evs.length) {
-    box.innerHTML = '<div class="empty empty-action"><div>还没有任务记录。在终端运行「orch plan &quot;你的需求&quot; --bg」发起第一份方案</div>' +
-      '<button type="button" id="copy-cmd">复制命令</button></div>';
-    const btn = $("copy-cmd");
-    if (btn) btn.onclick = async () => {
-      await copyText('orch plan "你的需求" --bg');
-      btn.textContent = "已复制 ✓";
-      setTimeout(() => { btn.textContent = "复制命令"; }, 1500);
-    };
-    return;
-  }
-  box.innerHTML = evs.slice(0, 30).map(e => {
+  const rows = evs.slice(0, 30).map(e => {
     const r = e.r;
     if (e.type === "start") {
       const from = wf.commander || "claude";
@@ -389,8 +390,31 @@ function renderEvents() {
       '<span class="ev-time">' + hms(e.t.toISOString()) + '</span><span class="ev-icon">' + icon + '</span>' +
       '<span class="ev-text"><span class="an" style="--c:' + agentColor(r.agent) + '">' + esc(r.agent) + '</span> · ' +
       esc(STATUS_PLAIN[st] || st) + '</span></div>';
-  }).join("");
+  });
+  const empty = '<div class="empty empty-action"><div>还没有任务记录。在终端运行「orch plan &quot;你的需求&quot; --bg」发起第一份方案</div>' +
+    '<button type="button" data-copy-plan>复制命令</button></div>';
+  paintEventList($("events"), rows.join("") || empty);
+  paintEventList($("flow-events"), rows.slice(0, 8).join("") || '<p class="empty">还没有任务记录</p>');
+}
+const eventListMarkup = new WeakMap();
+function paintEventList(box, markup) {
+  if (eventListMarkup.get(box) === markup) return;
+  eventListMarkup.set(box, markup);
+  const top = box.scrollTop;
+  const active = box.contains(document.activeElement) ? document.activeElement : null;
+  const focusIndex = active ? [...box.children].indexOf(active) : -1;
+  box.innerHTML = markup;
+  const copy = box.querySelector("[data-copy-plan]");
+  if (copy) copy.onclick = async () => {
+    await copyText('orch plan "你的需求" --bg');
+    copy.textContent = "已复制 ✓";
+    setTimeout(() => { copy.textContent = "复制命令"; }, 1500);
+  };
   box.querySelectorAll(".ev").forEach(el => { bindActivate(el, () => openRun(el.dataset.run)); });
+  if (focusIndex >= 0) {
+    const match = [...box.children].find(el => el.className === active.className && el.dataset.run === active.dataset.run);
+    (match || box.children[focusIndex])?.focus({preventScroll:true});
+  }
   box.scrollTop = top;
 }
 

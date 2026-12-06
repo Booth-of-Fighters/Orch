@@ -236,12 +236,12 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
 :root[data-vram="saver"]{--work-blur:none;--panel-work:rgba(18,18,40,.82)}
 :root[data-vram="saver"][data-theme="lumen"]{--panel-work:rgba(249,248,253,.86)}
 .stage{gap:18px;padding:18px 20px}
-.rail,.console{gap:18px}
+.rail{gap:18px}
 .lanes{gap:16px}
 .lanes{background:transparent}
 .lane.glass,.threads,.events-panel{background-color:var(--panel-work);backdrop-filter:var(--work-blur)}
 .harness.glass,.harness-board-grid>.harness-session.glass{background-color:var(--panel-work);background-image:none;backdrop-filter:var(--work-blur)}
-.harness-flow-compact.glass{background:var(--panel-atmos);backdrop-filter:var(--glass-blur)}
+.flow-summary.glass{background:var(--panel-work);backdrop-filter:var(--work-blur)}
 .lane.glass{background-image:none}
 .broadcast{background:var(--panel-atmos);backdrop-filter:var(--glass-blur)}
 .topbar{background:var(--panel-atmos)}

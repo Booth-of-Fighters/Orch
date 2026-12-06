@@ -52,7 +52,11 @@
 <div class="broadcast" id="broadcast">
   <span class="bc-dot" id="bc-dot"></span>
   <span class="bc-line"><span id="bc-text">星穹指挥台待命中 — 等待下一条指令</span></span>
-  <button id="flow-toggle" hidden>展开</button>
+  <div class="pane-controls" role="group" aria-label="切换工作区">
+    <button id="flow-compact-toggle" type="button" aria-controls="flow-fold" aria-expanded="false">流转 · <span id="flow-compact-step">待命</span> ▾</button>
+    <button id="pane-chat-toggle" type="button" aria-controls="harness" aria-pressed="true" aria-keyshortcuts="Alt+1" title="显示或收起左侧对话栏（Alt+1）">◧ 对话</button>
+    <button id="pane-tasks-toggle" type="button" aria-controls="tasks-pane" aria-pressed="true" aria-keyshortcuts="Alt+2" title="显示或收起右侧任务栏（Alt+2）">◨ 任务</button>
+  </div>
   <div class="char-badges" id="char-badges" aria-label="角色状态">
     <button class="char-badge char-claude" data-badge="claude" data-state="idle" type="button" aria-label="CLAUDE，待命" aria-expanded="false" aria-controls="character-deck">CL</button>
     <button class="char-badge char-gemini" data-badge="gemini" data-state="idle" type="button" aria-label="GEMINI，待命" aria-expanded="false" aria-controls="character-deck">GM</button>
@@ -161,35 +165,39 @@
     </aside>
   </div>
   <div class="console">
-<div class="flow-fold" id="flow-fold"><div class="flow-clip">
+<div class="flow-fold collapsed" id="flow-fold" inert><div class="flow-clip">
 <section class="flow-wrap glass" id="flow-wrap">
-  <div class="flow-title">协作流转</div>
-  <ol class="flow-steps" id="flow-steps" aria-label="这一轮走到哪一步">
-    <li data-step="need">需求</li><li data-step="plan">方案</li><li data-step="decide">裁定</li><li data-step="dispatch">派活</li><li data-step="accept">验收</li><li data-step="review">审查</li>
-  </ol>
-  <div class="flow-tools">
-    <div class="seg" id="mode-seg">
-      <button data-mode="live">实时</button><button data-mode="stats">统计</button>
+  <div class="flow-header">
+    <h2 class="flow-title">协作流转</h2>
+    <ol class="flow-steps" id="flow-steps" aria-label="这一轮走到哪一步">
+      <li data-step="need">需求</li><li data-step="plan">方案</li><li data-step="decide">裁定</li><li data-step="dispatch">派活</li><li data-step="accept">验收</li><li data-step="review">审查</li>
+    </ol>
+    <div class="flow-tools">
+      <div class="seg" id="mode-seg" role="group" aria-label="流转视图">
+        <button type="button" data-mode="live">实时</button><button type="button" data-mode="stats">统计</button>
+      </div>
     </div>
-    <button class="ghost" id="collapse">收起</button>
   </div>
-  <svg id="flow" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid meet" role="img" aria-label="协作流转"></svg>
+  <div class="flow-canvas">
+    <svg id="flow" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid meet" role="group" aria-label="协作流转图"></svg>
+    <div class="flow-idle" id="flow-idle" hidden>
+      <p>星图已就位，全员待命中 (｡-ω-)zzz · 打开「对话」直接交代需求</p>
+      <button type="button" class="btn-primary" data-restore-panes="chat">打开对话栏</button>
+    </div>
+  </div>
+  <div class="flow-summary glass" id="flow-summary" hidden>
+    <section class="flow-recent" aria-labelledby="flow-recent-title">
+      <h3 id="flow-recent-title">最近事件</h3>
+      <div class="events" id="flow-events"></div>
+    </section>
+    <div class="flow-restore" role="group" aria-label="恢复工作区">
+      <button type="button" data-restore-panes="chat">只看对话</button>
+      <button type="button" data-restore-panes="tasks">只看任务</button>
+      <button type="button" data-restore-panes="both">双栏并排</button>
+    </div>
+  </div>
 </section>
 </div></div>
-<button type="button" id="harness-flow-compact" class="harness-flow-compact glass" aria-controls="flow-fold" aria-expanded="false">
-  <span>协作流转</span><span id="harness-flow-step">待命</span><span>展开</span>
-</button>
-
-<section id="harness" class="harness glass" aria-label="Harness 对话">
-  <div class="harness-nav">
-    <h2>对话对象</h2>
-    <div id="harness-people" class="harness-people" role="group" aria-label="对话对象"></div>
-  </div>
-  <p id="harness-readonly" class="harness-readonly" hidden>对话只能在桌面版里进行，这里只显示状态</p>
-  <p id="harness-feedback" class="harness-feedback" role="status" hidden></p>
-  <div id="harness-main" class="harness-main"></div>
-  <div id="harness-resize" class="harness-resize" role="separator" aria-label="调整对话区高度" aria-orientation="horizontal" aria-controls="harness" tabindex="0"></div>
-</section>
 
 <section class="first-run" id="first-run" aria-labelledby="first-run-title" hidden>
   <h2 id="first-run-title">指挥台已就位，来跑第一次试音 (ง •̀_•́)ง</h2>
@@ -215,27 +223,40 @@
   </ol>
 </section>
 
-<div class="workspace">
-  <div class="board">
-    <div class="board-bar">
-      <div class="seg" id="view-seg" role="group" aria-label="看板怎么分组">
-        <button type="button" data-view="agents">按成员</button><button type="button" data-view="tasks">按任务</button>
-      </div>
-      <button type="button" id="harness-board-toggle" aria-controls="harness-board" aria-pressed="false" aria-keyshortcuts="Alt+H">对话栏</button>
-      <span class="board-hint" id="view-hint"></span>
-      <button type="button" class="board-action" id="accounts-open" aria-haspopup="dialog" aria-controls="accounts-dialog">账号与额度</button>
+<div id="split-stage" class="split-stage" data-panes="both" data-foreground="chat">
+  <section id="harness" class="harness glass" aria-label="对话栏">
+    <div class="harness-nav">
+      <h2>对话对象</h2>
+      <div id="harness-people" class="harness-people" role="group" aria-label="对话对象"></div>
+      <button type="button" id="harness-grid-toggle" aria-controls="harness-board" aria-pressed="false" aria-keyshortcuts="Alt+H" title="四个成员的对话并排显示（Alt+H）">⊞ 四栏</button>
     </div>
-    <div class="lanes" id="lanes"></div>
-    <div class="threads glass" id="threads" hidden></div>
+    <p id="harness-readonly" class="harness-readonly" hidden>对话只能在桌面版里进行，这里只显示状态</p>
+    <p id="harness-feedback" class="harness-feedback" role="status" hidden></p>
+    <div id="harness-main" class="harness-main"></div>
     <div id="harness-board" class="harness-board" hidden>
       <div id="harness-board-people" class="harness-people" role="group" aria-label="切换对话栏"></div>
       <div id="harness-board-grid" class="harness-board-grid" aria-label="成员对话"></div>
     </div>
-  </div>
-  <aside class="events-panel glass">
-    <div class="panel-title">事件流</div>
-    <div class="events" id="events"></div>
-  </aside>
+  </section>
+  <div id="split-resizer" role="separator" aria-label="调整对话栏宽度" aria-orientation="vertical" aria-controls="harness" tabindex="0"></div>
+  <section class="workspace" id="tasks-pane" aria-label="任务栏">
+    <div class="board-bar">
+      <div class="seg" id="view-seg" role="group" aria-label="任务栏视图">
+        <button type="button" data-view="agents">按成员</button><button type="button" data-view="tasks">按任务</button><button type="button" data-view="events">事件流</button>
+      </div>
+      <span class="board-hint" id="view-hint"></span>
+      <button type="button" id="side-events-toggle" aria-controls="events-panel" aria-pressed="false" hidden>侧栏事件流</button>
+      <button type="button" class="board-action" id="accounts-open" aria-haspopup="dialog" aria-controls="accounts-dialog">账号与额度</button>
+    </div>
+    <div class="board">
+      <div class="lanes" id="lanes"></div>
+      <div class="threads glass" id="threads" hidden></div>
+      <section class="events-panel glass" id="events-panel" aria-label="事件流" hidden>
+        <div class="panel-title" id="events-panel-title" hidden>事件流</div>
+        <div class="events" id="events"></div>
+      </section>
+    </div>
+  </section>
 </div>
   </div>
 </main>

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ._rpc import CLIENT, RpcSession
-from .base import error_text
+from .base import Session, error_text
 
 
 class AgySession(RpcSession):
@@ -10,10 +10,17 @@ class AgySession(RpcSession):
     executable = "agy"
 
     def _stream_command(self):
-        argv = [self.command, "acp"]
+        argv = [self.command]
+        if self._model_via_flag:
+            argv += ["--model", self.model]
+        argv.append("acp")
         if self.permission == "full":
             argv.append("--dangerously-skip-permissions")
         return argv
+
+    def _start_stream(self):
+        self._model_via_flag = False
+        super()._start_stream()
 
     def _reset_stream(self):
         self._session_id = None
@@ -29,7 +36,10 @@ class AgySession(RpcSession):
             return
         previous = self._session_ids.get("agy") if self._resume else None
         capabilities = result.get("agentCapabilities") or {}
-        self._open_session(previous if capabilities.get("loadSession", capabilities.get("load_session", True)) else None)
+        if previous and not capabilities.get("loadSession", capabilities.get("load_session", True)):
+            self._emit({"type": "note", "text": "Antigravity 上次对话无法恢复，已开启新会话。"})
+            previous = None
+        self._open_session(previous)
 
     def _open_session(self, previous):
         params = {"cwd": self.root, "mcpServers": []}
@@ -43,13 +53,70 @@ class AgySession(RpcSession):
                     self._emit({"type": "note", "text": "Antigravity 上次对话无法恢复，已开启新会话。"})
                     self._open_session(None)
                 else:
-                    self._startup_failed(error_text(error) or "未收到 sessionId")
+                    detail = error_text(error) or "未收到 sessionId"
+                    if self._model_via_flag and error:
+                        Session._startup_failed(self, detail)
+                    else:
+                        self._startup_failed(detail)
                 return
-            self._init_event("agy", self._session_id, model=(result.get("models") or {}).get("currentModelId") or "",
-                             permission_mode=(result.get("modes") or {}).get("currentModeId") or "")
-            self._mark_ready()
+            models = result.get("models") or {}
+            available = models.get("availableModels")
+            if isinstance(available, list):
+                self._report_models(available, "modelId", "name")
+            permission_mode = (result.get("modes") or {}).get("currentModeId") or ""
+            current = models.get("currentModelId")
+            if self.model is None or self.model == current or self._model_via_flag:
+                self._model_ready(current, permission_mode)
+            else:
+                self._select_model(result, permission_mode, previous)
 
         self._handshake("session/load" if previous else "session/new", params, opened)
+
+    def _restart_with_model_flag(self):
+        self._retire_child()
+        self._model_via_flag = True
+        super()._start_stream()
+
+    def _model_ready(self, model, permission_mode):
+        self._init_event("agy", self._session_id, model=model or "", permission_mode=permission_mode)
+        self._mark_ready()
+
+    def _select_model(self, opened, permission_mode, previous):
+        config = next((option for option in opened.get("configOptions") or []
+                       if option.get("category") == "model" and option.get("id")), None)
+
+        def failed(error):
+            if isinstance(error, dict) and error.get("code") == -32601:
+                self._restart_with_model_flag()
+            elif previous:
+                self._emit({"type": "note", "text": "Antigravity 上次对话无法恢复，已开启新会话。"})
+                self._open_session(None)
+            else:
+                Session._startup_failed(self, error_text(error))
+
+        def configured(result, error):
+            if isinstance(error, dict) and error.get("code") == -32602:
+                self._restart_with_model_flag()
+                return
+            if error:
+                failed(error)
+                return
+            current = next((option.get("currentValue") for option in result.get("configOptions") or []
+                            if option.get("id") == config["id"]), None)
+            self._model_ready(current or self.model, permission_mode)
+
+        def selected(result, error):
+            if isinstance(error, dict) and error.get("code") in (-32601, -32602) and config:
+                self._handshake("session/set_config_option", {
+                    "sessionId": self._session_id, "configId": config["id"], "value": self.model,
+                }, configured)
+            elif error:
+                failed(error)
+            else:
+                current = (result.get("models") or {}).get("currentModelId") or result.get("currentModelId")
+                self._model_ready(current or self.model, permission_mode)
+
+        self._handshake("session/set_model", {"sessionId": self._session_id, "modelId": self.model}, selected)
 
     def _prepare_turn(self):
         self._session_id = self._session_ids.get("agy") if self._resume else None
@@ -61,6 +128,8 @@ class AgySession(RpcSession):
             if self._turn_needs_launch:
                 argv = [self.command, "--input-format", "stream-json", "--output-format", "stream-json",
                         "--dangerously-skip-permissions" if self.permission == "full" else "--sandbox"]
+                if self.model is not None:
+                    argv += ["--model", self.model]
                 if self._session_id:
                     argv += ["--conversation", self._session_id]
                 try:
@@ -176,7 +245,10 @@ class AgySession(RpcSession):
         data = message.get(kind) or {}
         if kind == "init":
             self._session_id = message.get("conversation_id")
-            self._init_event("agy", self._session_id, permission_mode=data.get("permission_mode") or "")
+            fields = {"permission_mode": data.get("permission_mode") or ""}
+            if data.get("model"):
+                fields["model"] = data["model"]
+            self._init_event("agy", self._session_id, **fields)
         elif kind == "step_update":
             self._delta(data.get("text_delta"))
         elif kind == "result":

@@ -184,7 +184,7 @@ function buoyText(e) {
   const started = e.started || (fallback && fallback.started);
   const ended = e.ended || (fallback && fallback.ended);
   const took = fmtDur(started, e.recent ? ended : null);
-  return e.label + (took && took !== "-" ? " · " + took : "");
+  return [e.label, took && took !== "-" ? took : ""].filter(Boolean).join(" · ");
 }
 // 音符的样子。原点在第一个符头的中心；符头比谱线的间距大，为的是看得清。
 // 每种都有两个朝向：符干朝上（符头在中线以下时用）和朝下（符头在中线以上时用，id 后面加 d），和真的乐谱一样，
@@ -448,11 +448,51 @@ function paintNodeStatus() {
     role.classList.toggle("n-live", !!e);
     g.classList.toggle("has-run", !!(e && e.run_id));
     g.dataset.run = e && e.run_id ? e.run_id : "";
+    const interactive = (splitStage.dataset.panes === "none" && key !== "user") || !!g.dataset.run;
+    if (interactive) {
+      g.setAttribute("tabindex", "0");
+      g.setAttribute("role", "button");
+    } else {
+      g.removeAttribute("tabindex");
+      g.removeAttribute("role");
+    }
     const tip = g.querySelector("title");
     if (tip) tip.textContent = e ? liveText(e) : g.dataset.tip;
   }
 }
+function activateFlowNode(node) {
+  const key = node.dataset.key;
+  if (splitStage.dataset.panes !== "none" || key === "user") {
+    if (node.dataset.run) openRun(node.dataset.run);
+    return;
+  }
+  const active = state.runs.find(run => run.agent === key && run.status === "running") ||
+    state.runs.find(run => run.agent === key && run.status === "queued");
+  if (active) openRun(active.id);
+  else window.orchHarness.focusMember(key);
+}
+function fitFlowViewport() {
+  let x = 0, y = flowView.top, width = 1200, height = flowView.bottom - y;
+  if (splitStage.dataset.panes === "none" && flowNodeBoxes.length && flowEl.clientWidth && flowEl.clientHeight) {
+    width = Math.max(...flowNodeBoxes.map(box => box.x + box.w)) + FLOW_PAD;
+    const ratio = flowEl.clientWidth / flowEl.clientHeight;
+    const viewWidth = Math.max(width, height * ratio);
+    const viewHeight = Math.max(height, width / ratio);
+    x -= (viewWidth - width) / 2;
+    y -= (viewHeight - height) / 2;
+    width = viewWidth;
+    height = viewHeight;
+  }
+  flowEl.setAttribute("viewBox", [x, y, width, height].join(" "));
+}
+function bindFlowViewport() {
+  new ResizeObserver(() => {
+    fitFlowViewport();
+    if (flowEl.clientWidth && !$("flow-fold").inert) moveSegment($("mode-seg"), false);
+  }).observe(flowEl);
+}
 function buildFlow(wf, edges) {
+  const focusedKey = flowEl.contains(document.activeElement) ? document.activeElement.dataset.key : "";
   const pos = layoutNodes(wf.nodes || [], wf.commander, wf.roles);
   flowPos = pos;
   flowNodeBoxes = [...pos.values()].map(p => ({x:p.x - 120, y:p.y - 30, w:240, h:60}));
@@ -493,12 +533,12 @@ function buildFlow(wf, edges) {
     svg += '<text class="col-cap" x="' + flowGrid.cols[i] + '" y="' + flowGrid.capYs[i] + '" text-anchor="middle">' + esc(text) + '</text>';
   });
   flowEl.innerHTML = svg;
-  flowEl.setAttribute("viewBox", "0 " + flowView.top + " 1200 " + (flowView.bottom - flowView.top));
+  fitFlowViewport();
 
   flowEl.querySelectorAll(".node").forEach(g => {
     nodeRefs.set(g.dataset.key, g);
     g.dataset.tip = g.querySelector("title").textContent;
-    g.addEventListener("click", () => { if (g.dataset.run) openRun(g.dataset.run); });
+    bindActivate(g, () => activateFlowNode(g));
     g.addEventListener("mouseenter", () => setHover(g.dataset.key));
     g.addEventListener("mouseleave", () => setHover(null));
   });
@@ -513,6 +553,7 @@ function buildFlow(wf, edges) {
   });
   flowLive = statsMode ? new Map() : liveByNode(wf, flowEvents(wf));
   paintNodeStatus();
+  if (focusedKey) nodeRefs.get(focusedKey)?.focus({preventScroll:true});
   const need = edges.find(e => e.need);
   if (need && need.len > 0) {
     const g = flowEl.querySelector('[data-key="' + esc(need.key) + '"]');
@@ -691,11 +732,17 @@ function paintFlowSteps(wf) {
     if (i === at) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
     li.title = mine ? FLOW_STEP_TIP[mine] : "";
   });
+  const current = step && $("flow-steps").querySelector('[data-step="' + step + '"]');
+  const compactStep = $("flow-compact-step");
+  compactStep.textContent = current ? current.textContent : mode === "done" ? "已完成" : "待命";
+  compactStep.dataset.mode = mode;
 }
 function renderFlow() {
   if (!state.workflow) return;
   const wf = state.workflow;
   paintFlowSteps(wf);
+  $("flow-idle").hidden = splitStage.dataset.panes !== "none" ||
+    state.runs.length > 0 || (wf.nodes || []).some(node => node.busy);
   let edges = [{id:"need", from:"user", to:wf.commander, label:"需求", need:true}];
   for (const n of wf.nodes || []) {
     if (n.key === "user" || n.key === wf.commander) continue;

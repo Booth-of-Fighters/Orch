@@ -221,8 +221,9 @@ class TestClaudeDriver(unittest.TestCase):
 
 
 class FakeSession:
-    def __init__(self, project, agent, permission):
+    def __init__(self, project, agent, permission, model=None):
         self.project, self.agent, self.permission = project, agent, permission
+        self.model = model
         self.started, self.sent, self.stopped = None, [], False
 
     def start(self, resume):
@@ -244,8 +245,8 @@ class TestPool(unittest.TestCase):
         from harness.pool import SessionPool
         self.made = []
 
-        def factory(project, agent, permission):
-            s = FakeSession(project, agent, permission)
+        def factory(project, agent, permission, model):
+            s = FakeSession(project, agent, permission, model)
             self.made.append(s)
             return s
 

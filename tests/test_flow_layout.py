@@ -33,7 +33,10 @@ class LayoutTest(unittest.TestCase):
 
     def test_viewbox_follows_the_content(self):
         self.assertIn("flowView.top = top - 30 - FLOW_PAD_TOP;", LAYOUT)
-        self.assertIn('flowEl.setAttribute("viewBox", "0 " + flowView.top + " 1200 " + (flowView.bottom - flowView.top));', HTML)
+        viewport = FLOW_JS[FLOW_JS.index("function fitFlowViewport()"):FLOW_JS.index("function buildFlow(")]
+        self.assertIn("height = flowView.bottom - y", viewport)
+        self.assertIn("flowEl.clientWidth / flowEl.clientHeight", viewport)
+        self.assertIn('flowEl.setAttribute("viewBox", [x, y, width, height].join(" "));', viewport)
         self.assertFalse(re.search(r"\b29[24] - ", FLOW_JS))             # 不再按 0–300 的固定画布算
         self.assertEqual(list(map(int, re.findall(r"--flow-h:(\d+)px", HTML))), [232, 248, 272])
 
@@ -221,7 +224,11 @@ class StatusTest(unittest.TestCase):
     def test_duration_keeps_ticking_and_node_opens_the_run(self):
         tick = HTML[HTML.index("function tickClock() {"):HTML.index("function tickClock() {") + 900]
         self.assertIn("paintNodeStatus();", tick)
-        self.assertIn('g.addEventListener("click", () => { if (g.dataset.run) openRun(g.dataset.run); });', HTML)
+        action = FLOW_JS[FLOW_JS.index("function activateFlowNode("):FLOW_JS.index("function fitFlowViewport(")]
+        self.assertIn("bindActivate(g, () => activateFlowNode(g));", FLOW_JS)
+        self.assertIn("if (node.dataset.run) openRun(node.dataset.run);", action)
+        self.assertIn("if (active) openRun(active.id);", action)
+        self.assertIn("else window.orchHarness.focusMember(key);", action)
 
     def test_stats_live_inside_the_nodes(self):
         self.assertIn("statsMode && flowStats.has(n.key) ? flowStats.get(n.key) : n.role", HTML)

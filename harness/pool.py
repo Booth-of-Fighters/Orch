@@ -16,6 +16,7 @@ class SessionPool:
         self._idle_seconds = idle_seconds
         self._sessions = {}
         self._permissions = {}
+        self._models = {}
         self._activity = {}
         self._lock = threading.RLock()
 
@@ -26,6 +27,10 @@ class SessionPool:
     def permission(self, project_id, agent) -> str:
         with self._lock:
             return self._permissions.get((project_id, agent), "ask")
+
+    def model(self, project_id, agent) -> str | None:
+        with self._lock:
+            return self._models.get((project_id, agent))
 
     def _last_activity(self, key, session):
         return max(self._activity.get(key, 0), getattr(session, "last_activity_at", 0))
@@ -61,8 +66,9 @@ class SessionPool:
             return True
         if not self._reserve():
             return False
-        if session is None or session.permission != self.permission(*key):
-            session = self._factory(*key, self.permission(*key))
+        permission, model = self.permission(*key), self.model(*key)
+        if session is None or session.permission != permission or session.model != model:
+            session = self._factory(*key, permission, model)
             self._sessions[key] = session
         self._activity[key] = time.time()
         session.start(resume=resume)
@@ -90,6 +96,19 @@ class SessionPool:
             self._permissions[key] = permission
             session = self._sessions.get(key)
             if session is None or session.state() in _INACTIVE:
+                return False
+            session.stop()
+            return self._start(key, resume=True)
+
+    def set_model(self, project_id, agent, model, *, restart=True) -> bool:
+        with self._lock:
+            key = (project_id, agent)
+            if model is None:
+                self._models.pop(key, None)
+            else:
+                self._models[key] = model
+            session = self._sessions.get(key)
+            if not restart or session is None or session.state() in _INACTIVE or session.model == model:
                 return False
             session.stop()
             return self._start(key, resume=True)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 
 from ._rpc import CLIENT, RpcSession
-from .base import error_text
+from .base import Session, error_text
 
 _COMMAND = "item/commandExecution/requestApproval"
 _FILE = "item/fileChange/requestApproval"
@@ -34,6 +34,8 @@ class CodexSession(RpcSession):
                 key, separator, value = override.partition("=")
                 if separator and key in ("model", "model_provider", "model_reasoning_effort"):
                     config[key] = value
+        if self.model is not None:
+            config["model"] = json.dumps(self.model)
         return [part for key, value in config.items() for part in ("-c", f"{key}={value}")]
 
     def _reset_stream(self):
@@ -52,12 +54,31 @@ class CodexSession(RpcSession):
             self._startup_failed(error_text(error) or "无法写入 initialized")
             return
         previous = self._session_ids.get("codex") if self._resume else None
+        self._list_models()
         self._open_thread(previous)
+
+    def _list_models(self, cursor=None, entries=None):
+        params = {"cursor": cursor} if cursor else {}
+
+        def listed(result, error):
+            data = result.get("data")
+            if error or not isinstance(data, list):
+                return
+            models = [*(entries or []), *data]
+            next_cursor = result.get("nextCursor")
+            if next_cursor and next_cursor != cursor:
+                self._list_models(next_cursor, models)
+            else:
+                self._report_models(models, "model", "displayName")
+
+        self._request("model/list", params, listed)
 
     def _open_thread(self, thread=None):
         full = self.permission == "full"
         params = {"cwd": self.root, "sandbox": "danger-full-access" if full else "workspace-write",
                   "approvalPolicy": "never" if full else "untrusted", "approvalsReviewer": "user"}
+        if self.model is not None:
+            params["model"] = self.model
         if thread:
             params.update(threadId=thread, excludeTurns=True)
         else:
@@ -70,7 +91,11 @@ class CodexSession(RpcSession):
                     self._emit({"type": "note", "text": "Codex 上次对话无法恢复，已开启新会话。"})
                     self._open_thread()
                 else:
-                    self._startup_failed(error_text(error) or "未收到 thread.id")
+                    detail = error_text(error) or "未收到 thread.id"
+                    if self.model is not None and error:
+                        Session._startup_failed(self, detail)
+                    else:
+                        self._startup_failed(detail)
                 return
             self._init_event("codex", self._thread, model=result.get("model") or "")
             self._mark_ready()

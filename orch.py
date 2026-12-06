@@ -4088,9 +4088,16 @@ def _remove_runtime(path: Path, token: str) -> None:
         runtime_log(f"清理运行时发现文件失败：{exc}")
 
 
-_HARNESS_METHODS = ("list", "start", "send", "decide", "interrupt", "stop", "set_permission", "events", "to_task")
+_HARNESS_METHODS = ("list", "start", "send", "decide", "interrupt", "stop", "set_permission",
+                    "events", "to_task", "models", "set_model", "set_default_model")
 _HARNESS_UNAVAILABLE = "会话驱动暂不可用"
 _BAD_RUNTIME_PARAMS = "bad_params:"
+_HARNESS_BUILTIN_MODELS = {
+    "claude": ("opus", "sonnet", "haiku"),
+    "codex": ("gpt-6.2-sol",),
+    "agy": (),
+    "dsh": ("deepseek-flash",),
+}
 
 
 class _StartOnly(str):
@@ -4129,7 +4136,7 @@ class _PoolSession:
 
 
 class _RuntimeHarness:
-    """Adapt the control protocol to the pool and persist project permissions."""
+    """Adapt the control protocol to the pool and persist Harness settings."""
 
     def __init__(self, state: DashboardState, pool_type, make_session):
         self.state = state
@@ -4151,11 +4158,14 @@ class _RuntimeHarness:
             raise ValueError(error)
         return ctx, cfg.get("agents", {})
 
-    def _factory(self, project, agent, permission):
+    def _factory(self, project, agent, permission, model=None):
         ctx, agents = self._project(project)
         if agent not in agents:
             raise ValueError("找不到会话成员")
-        session = self._make_session(project, agent, str(ctx.root), permission, agents[agent])
+        cfg = agents[agent]
+        session = self._make_session(project, agent, str(ctx.root), permission, cfg, model=model)
+        cli = _command_name(cfg.get("cmd"))
+        session.on_model_info = lambda **info: self._remember_model_info(project, agent, cli, **info)
         if self._pool_start is None:
             session = _PoolSession(session)
             if self._resume_request is not None:
@@ -4178,19 +4188,148 @@ class _RuntimeHarness:
         _, agents = self._project(project)
         if agent not in agents:
             raise ValueError("找不到会话成员")
-        with self._lock:
-            self._keys.add((project, agent))
-        if self.pool.session(project, agent) is None:
+        self._keys.add((project, agent))
+        session = self.pool.session(project, agent)
+        if session is None:
             saved = self._permission(project, agent)
             if self.pool.permission(project, agent) != saved:
                 self.pool.set_permission(project, agent, saved)
+        self._stage_model(project, agent, _command_name(agents[agent].get("cmd")))
+
+    def _stage_model(self, project, agent, cli):
+        app = self.state.app
+        with app._mutex:
+            app._refresh()
+            override, default = self._model_choices(app.data, project, agent, cli)
+        self.pool.set_model(project, agent, override or default, restart=False)
+
+    @staticmethod
+    def _model_choices(data, project, agent, cli):
+        return (data.get("harness_model", {}).get(project, {}).get(agent),
+                data.get("harness_default_models", {}).get(cli))
+
+    @staticmethod
+    def _model_options(data, cli, cfg):
+        catalog = data.get("harness_model_catalog", {}).get(cli, ())
+        command = iter(cfg["cmd"][1:])
+        configured = []
+        for arg in command:
+            flag, joined, value = arg.partition("=")
+            if flag in ("-m", "--model"):
+                value = value if joined else next(command, "")
+                if value:
+                    configured.append(value)
+        options = {}
+        for entry in catalog:
+            options.setdefault(entry["id"], {**entry, "source": "cli"})
+        for source, models in (("config", configured), ("builtin", _HARNESS_BUILTIN_MODELS[cli]),
+                               ("recent", data.get("harness_recent_models", {}).get(cli, ()))):
+            for model in models:
+                options.setdefault(model, {"id": model, "label": model, "source": source})
+        return list(options.values())
+
+    @staticmethod
+    def _validate_model(model):
+        if model is None:
+            return None
+        if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9._:/@-]{1,200}", model.strip()):
+            return model.strip()
+        raise ValueError(_BAD_RUNTIME_PARAMS + "模型名无效")
+
+    def _model_member(self, project, agent):
+        if not isinstance(agent, str) or not agent:
+            raise ValueError(_BAD_RUNTIME_PARAMS + "请提供成员名称")
+        _, agents = self._project(project)
+        if agent not in agents:
+            raise ValueError("找不到会话成员")
+        cfg = agents[agent]
+        cli = _command_name(cfg.get("cmd"))
+        if cli not in _HARNESS_BUILTIN_MODELS:
+            raise ValueError(_BAD_RUNTIME_PARAMS + "成员的命令不支持 Harness")
+        return cli, cfg
+
+    def _remember_model_info(self, project, agent, cli, *, model=None, available_models=None):
+        app = self.state.app
+        try:
+            with app._mutex, app._write_lock():
+                app._refresh()
+                changed = False
+                if model is not None:
+                    last = app.data.setdefault("harness_last_model", {}).setdefault(project, {})
+                    changed = last.get(agent) != model
+                    last[agent] = model
+                if available_models is not None:
+                    catalog = app.data.setdefault("harness_model_catalog", {})
+                    changed = changed or catalog.get(cli) != available_models
+                    catalog[cli] = available_models
+                if changed:
+                    app._save()
+        except OSError as exc:
+            runtime_log(f"保存会话模型失败：{exc}")
+
+    def models(self, project, agent):
+        cli, cfg = self._model_member(project, agent)
+        session = self.pool.session(project, agent)
+        app = self.state.app
+        with app._mutex:
+            app._refresh()
+            override, default = self._model_choices(app.data, project, agent, cli)
+            return {"cli": cli, "current": getattr(session, "current_model", None),
+                    "selected": override or default, "default": default, "override": override,
+                    "options": self._model_options(app.data, cli, cfg),
+                    "previous": app.data.get("harness_last_model", {}).get(project, {}).get(agent)}
+
+    def set_model(self, project, agent, model):
+        model = self._validate_model(model)
+        cli, cfg = self._model_member(project, agent)
+        app = self.state.app
+        with self._lock:
+            with app._mutex, app._write_lock():
+                app._refresh()
+                overrides = app.data.setdefault("harness_model", {}).setdefault(project, {})
+                if model is None:
+                    overrides.pop(agent, None)
+                else:
+                    overrides[agent] = model
+                    known = any(option["id"] == model and option["source"] != "recent"
+                                for option in self._model_options(app.data, cli, cfg))
+                    if not known:
+                        recent = app.data.setdefault("harness_recent_models", {})
+                        recent[cli] = [model, *(item for item in recent.get(cli, ()) if item != model)][:5]
+                _, default = self._model_choices(app.data, project, agent, cli)
+                selected = model or default
+                app._save()
+            restarted = self.pool.set_model(project, agent, selected)
+        return {"ok": True, "restarted": restarted, "selected": selected}
+
+    def set_default_model(self, cli, model):
+        if not isinstance(cli, str) or cli not in _HARNESS_BUILTIN_MODELS:
+            raise ValueError(_BAD_RUNTIME_PARAMS + "CLI 类型无效")
+        model = self._validate_model(model)
+        app = self.state.app
+        with self._lock, app._mutex, app._write_lock():
+            app._refresh()
+            defaults = app.data.setdefault("harness_default_models", {})
+            if model is None:
+                defaults.pop(cli, None)
+            else:
+                defaults[cli] = model
+            app._save()
+        return {"ok": True}
 
     def list(self, project):
         ctx, agents = self._project(project)
+        app = self.state.app
+        with app._mutex:
+            app._refresh()
+            choices = {agent: self._model_choices(app.data, project, agent, _command_name(cfg.get("cmd")))
+                       for agent, cfg in agents.items()}
         rows = []
         for agent, cfg in agents.items():
-            if _command_name(cfg.get("cmd")) not in ("claude", "codex", "agy", "dsh"):
+            cli = _command_name(cfg.get("cmd"))
+            if cli not in _HARNESS_BUILTIN_MODELS:
                 continue
+            override, default = choices[agent]
             session = self.pool.session(project, agent)
             resumable = getattr(session, "resumable", False)
             if callable(resumable):
@@ -4198,6 +4337,8 @@ class _RuntimeHarness:
             rows.append({"agent": agent, "state": session.state() if session else "sleeping",
                          "permission": self._permission(project, agent),
                          "protocol": session.protocol if session else "stream",
+                         "model": getattr(session, "current_model", None),
+                         "selected": override or default, "default": default, "cli": cli,
                          "resumable": bool(resumable) or
                          (ctx.orch / "harness" / f"{agent}.jsonl").is_file()})
         return rows
@@ -4205,26 +4346,28 @@ class _RuntimeHarness:
     def start(self, project, agent, resume):
         if type(resume) is not bool:
             raise ValueError(_BAD_RUNTIME_PARAMS + "resume 必须是布尔值")
-        self._track(project, agent)
-        if self._pool_start is not None:
-            self._pool_start(project, agent, resume=resume)
-        else:
-            session = self.pool.session(project, agent)
-            if session is None or session.state() in ("sleeping", "exited"):
-                self._resume_request = (project, agent, resume)
-                if session is not None:
-                    session.resume_override = resume
-                try:
-                    self.pool.send(project, agent, _START_ONLY)
-                finally:
-                    self._resume_request = None
-        return {"state": self.pool.session(project, agent).state()}
+        with self._lock:
+            self._track(project, agent)
+            if self._pool_start is not None:
+                self._pool_start(project, agent, resume=resume)
+            else:
+                session = self.pool.session(project, agent)
+                if session is None or session.state() in ("sleeping", "exited"):
+                    self._resume_request = (project, agent, resume)
+                    if session is not None:
+                        session.resume_override = resume
+                    try:
+                        self.pool.send(project, agent, _START_ONLY)
+                    finally:
+                        self._resume_request = None
+            return {"state": self.pool.session(project, agent).state()}
 
     def send(self, project, agent, text, mode):
         if not isinstance(text, str) or mode not in ("send", "queue", "interrupt"):
             raise ValueError(_BAD_RUNTIME_PARAMS + "消息或发送模式无效")
-        self._track(project, agent)
-        return {"ok": self.pool.send(project, agent, text, mode=mode)}
+        with self._lock:
+            self._track(project, agent)
+            return {"ok": self.pool.send(project, agent, text, mode=mode)}
 
     def decide(self, project, agent, request_id, decision, message="", answers=None):
         if decision not in ("deny", "allow_once", "allow_session"):
@@ -4249,11 +4392,13 @@ class _RuntimeHarness:
         if agent not in agents:
             raise ValueError("找不到会话成员")
         app = self.state.app
-        with app._mutex, app._write_lock():
-            app._refresh()
-            app.data.setdefault("harness_permission", {}).setdefault(project, {})[agent] = permission
-            app._save()
-        restarted = self.pool.set_permission(project, agent, permission)
+        with self._lock:
+            with app._mutex, app._write_lock():
+                app._refresh()
+                app.data.setdefault("harness_permission", {}).setdefault(project, {})[agent] = permission
+                app._save()
+            self._stage_model(project, agent, _command_name(agents[agent].get("cmd")))
+            restarted = self.pool.set_permission(project, agent, permission)
         return {"ok": True, "restarted": restarted}
 
     def events(self, project, agent, since):

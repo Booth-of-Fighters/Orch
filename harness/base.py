@@ -113,12 +113,17 @@ class Session:
     executable: str
     protocol = "stream"
 
-    def __init__(self, project_id: str, root: str, *, permission: str = "ask", spawn=None):
+    def __init__(self, project_id: str, root: str, *, permission: str = "ask",
+                 model: str | None = None, spawn=None):
         if permission not in ("ask", "full"):
             raise ValueError(f"无效的 Harness 权限：{permission}")
         self.project_id = project_id
         self.root = str(root)
         self.permission = permission
+        self.model = model
+        self.current_model = None
+        self.available_models = []
+        self.on_model_info = None
         self.command = self.executable
         self.configured_args = ()
         self.env = {}
@@ -250,7 +255,19 @@ class Session:
     def _init_event(self, backend, session_id=None, **fields):
         if session_id:
             self._session_ids[backend] = session_id
+        model = fields.get("model")
+        if isinstance(model, str) and model:
+            self.current_model = model
         self._emit({"type": "init", "backend": backend, "session_id": session_id, **fields})
+
+    def _report_models(self, entries, id_field, label_field):
+        self.available_models = [
+            {"id": entry[id_field], "label": entry.get(label_field) or entry[id_field]}
+            for entry in entries if isinstance(entry, dict)
+            and isinstance(entry.get(id_field), str) and entry[id_field]
+        ]
+        if self.on_model_info is not None:
+            self.on_model_info(available_models=self.available_models)
 
     def _mark_ready(self):
         self._cancel_timer()
@@ -330,6 +347,9 @@ class Session:
     def _complete_turn(self, event):
         self._interrupted = self._busy = False
         self._cancel_approvals()
+        # 「上次成功的模型」只在一轮正常结束后记：模型名写错时 CLI 照样发 init，到回合才报错
+        if not event.get("is_error") and self.current_model and self.on_model_info is not None:
+            self.on_model_info(model=self.current_model)
         self._emit(event)
         self._drain()
         self._sync_state()
@@ -574,6 +594,7 @@ class Session:
         self._rules.clear()
         self._queue.clear()
         self._ready = self._busy = self._interrupted = False
+        self.current_model = None
         self._emit({"type": "exit", "code": code})
         self._set_state(state)
 

@@ -382,6 +382,13 @@ function bindCharacters() {
       }
       speak(bay);
       const key = characterLane(bay);
+      const aliases = CHARACTERS[bay.key].agents;
+      const active = state.runs.find(run => run.status === "running" && aliases.includes(run.agent));
+      if (!active && state.projectId) {
+        closeCharacterDeck(false);
+        window.orchHarness.focusMember(key || aliases[0]);
+        return;
+      }
       const toggledOff = !!key && key === characterHighlight;
       clearTimeout(characterHighlightTimer);
       characterHighlight = toggledOff ? null : key;
@@ -389,8 +396,7 @@ function bindCharacters() {
       if (toggledOff) return;
       const lane = [...$("lanes").children].find(el => el.dataset.key === characterHighlight);
       if (lane) lane.scrollIntoView({block:"nearest", inline:"nearest"});
-      const recent = state.runs.find(run => CHARACTERS[bay.key].agents.includes(run.agent));
-      const run = runById(bay.view.run_id) || recent;
+      const run = runById(bay.view.run_id) || active;
       if (run) { closeCharacterDeck(true); openRun(run.id); }
       else if (characterHighlight) characterHighlightTimer = setTimeout(clearCharacterHighlight, 2500);
     };

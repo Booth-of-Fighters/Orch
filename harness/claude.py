@@ -62,6 +62,8 @@ class ClaudeSession(Session):
         argv = [self.command, "--output-format", "stream-json", "--verbose",
                 "--input-format", "stream-json", "--permission-prompt-tool", "stdio",
                 "--include-partial-messages"]
+        if self.model is not None:
+            argv += ["--model", self.model]
         if self.permission == "full":
             argv += ["--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"]
         if self._continuing:

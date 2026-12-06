@@ -16,7 +16,10 @@ class RpcSession(Session):
         try:
             self._launch(self._stream_command())
         except OSError as exc:
-            self._startup_failed(str(exc))
+            if self.model is None:
+                self._startup_failed(str(exc))
+            else:
+                super()._startup_failed(str(exc))
             return
         self._arm_timer()
         self._initialize()

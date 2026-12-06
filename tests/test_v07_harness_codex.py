@@ -58,7 +58,7 @@ class RpcFake(FakeClaude):
 class HarnessCase:
     driver = None
 
-    def make(self, permission="ask", resume=False):
+    def make(self, permission="ask", resume=False, model=None):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = folder.name
@@ -71,7 +71,7 @@ class HarnessCase:
             return fake
 
         self.spawn = spawn
-        session = self.driver("p", self.root, spawn=spawn, permission=permission)
+        session = self.driver("p", self.root, spawn=spawn, permission=permission, model=model)
         self.addCleanup(session.stop, 0.2)
         session.start(resume=resume)
         return session, self.fakes[0]

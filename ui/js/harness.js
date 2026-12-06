@@ -20,7 +20,7 @@
   const editTool = /^(?:edit|write|multiedit|notebookedit|apply_patch|write_file|replace|edit_file)$/i;
   const turnHint = "这个 CLI 现在按单轮运行，不逐条弹确认；按它自己的沙箱规则执行，可以随时停止。";
   const sessions = new Map();
-  const flowProgress = $("harness-flow-step");
+  const gridToggle = $("harness-grid-toggle");
   let projectId = "", commanderId = "claude", selection = "", boardSelection = "";
   let focused = false, boardOpen = false, roster = null, modal = null, layoutKey = "";
 
@@ -233,8 +233,8 @@
       view.form.onsubmit = event => { event.preventDefault(); send(s); };
       panel.append(view.log, view.form);
     }
-    view.zoom = button(compact ? "⤢" : "⤡", () => compact ? zoom(view) : closeZoom(), "harness-zoom");
-    view.zoom.title = compact ? "放大对话" : "退出聚焦";
+    view.zoom = button(compact ? "⤢" : "← 返回四栏", () => compact ? zoom(view) : closeZoom(), "harness-zoom");
+    view.zoom.title = compact ? "放大对话" : "返回四栏";
     view.zoom.setAttribute("aria-label", view.zoom.title);
     if (compact) {
       head.ondblclick = event => { if (!event.target.closest("button")) zoom(view); };
@@ -302,6 +302,13 @@
   }
 
   function renderLayout() {
+    const gridVisible = boardOpen && !focused;
+    $("harness-people").hidden = gridVisible;
+    $("harness-board").hidden = !gridVisible;
+    main.hidden = gridVisible;
+    gridToggle.textContent = gridVisible ? "▢ 单栏" : "⊞ 四栏";
+    gridToggle.title = gridVisible ? "回到单人对话（Alt+H）" : "四个成员的对话并排显示（Alt+H）";
+    gridToggle.setAttribute("aria-pressed", String(gridVisible));
     renderPeople($("harness-people"), false);
     const chosen = getView(selection || commanderId);
     if (main.firstChild !== chosen.panel) {
@@ -309,9 +316,7 @@
       showLatest(chosen);
     }
     chosen.zoom.hidden = !focused;
-    root.classList.toggle("is-focused", focused);
-    root.hidden = boardOpen && !focused;
-    if (!boardOpen) return;
+    if (!gridVisible) return;
     if (!boardSelection) boardSelection = members.find(item => item.agent === (selection || commanderId))?.agent || members[0].agent;
     renderPeople($("harness-board-people"), true);
     for (const {agent} of members) {
@@ -333,16 +338,45 @@
   function zoom(view) {
     focused = true;
     boardSelection = view.s.agent;
+    setGridRoom(false);
     select(view.s.agent, true);
   }
 
   function closeZoom() {
     if (!focused) return;
     focused = false;
+    setGridRoom(true);
     renderLayout();
     const view = getView(boardSelection, true);
     if (boardOpen && view.panel.offsetHeight) view.zoom.focus({preventScroll:true});
     else select(selection, true);
+  }
+
+  function showBoard(open) {
+    const hiddenView = open ? main : $("harness-board");
+    if (hiddenView.contains(document.activeElement)) gridToggle.focus({preventScroll:true});
+    boardOpen = open;
+    focused = false;
+    setGridRoom(open);
+    renderLayout();
+    if (open) requestAnimationFrame(() => {
+      if (boardOpen && !focused) for (const {agent} of members) showLatest(getView(agent, true));
+    });
+  }
+
+  function focusMember(agent) {
+    const character = Object.values(CHARACTERS).find(bay => bay.agents.includes(agent));
+    const hasDialog = key => roster?.has(key) ?? members.some(item => item.agent === key);
+    const target = character && !hasDialog(agent) ? character.agents.find(hasDialog) || agent : agent;
+    openChatPane();
+    showBoard(false);
+    select(target, true);
+    if (desktop && !roster) {
+      const view = getView(target || commanderId);
+      void refresh().then(() => {
+        if (document.activeElement === view.head && writable(view.s)) view.input.focus({preventScroll:true});
+      });
+    }
   }
 
   function route(s) {
@@ -1124,11 +1158,6 @@
       }
     }
     if (changed || rosterChanged || retryAfter && Date.now() >= retryAfter) void refresh();
-    const [step, mode] = state.workflow && project ? flowStep(state.workflow) : [];
-    const stepLabel = step && $("flow-steps").querySelector('[data-step="' + step + '"]');
-    flowProgress.dataset.mode = mode || "";
-    flowProgress.textContent = stepLabel ? stepLabel.textContent
-      : mode === "done" ? "已完成" : "待命";
   }
 
   function receive(message) {
@@ -1155,40 +1184,11 @@
     }
   }
 
-  const resize = $("harness-resize");
-  const resizePanel = height => {
-    const maximum = Math.max(220, root.parentElement.clientHeight - 144);
-    const pixels = Math.round(clamp(height, 168, maximum));
-    root.style.setProperty(focused ? "--harness-focused-size" : "--harness-size", pixels + "px");
-    resize.setAttribute("aria-valuenow", String(pixels));
-    resize.setAttribute("aria-valuemax", String(maximum));
-  };
-  resize.setAttribute("aria-valuemin", "168");
-  resize.onpointerdown = event => {
-    if (event.button !== 0) return;
-    resize.setPointerCapture(event.pointerId);
-    const from = event.clientY, height = root.offsetHeight;
-    resize.onpointermove = e => resizePanel(height + e.clientY - from);
-    resize.onlostpointercapture = () => { resize.onpointermove = null; };
-  };
-  resize.onkeydown = event => {
-    if (!["ArrowUp","ArrowDown","Home","End"].includes(event.key)) return;
-    event.preventDefault();
-    const values = {ArrowUp:root.offsetHeight - 16, ArrowDown:root.offsetHeight + 16, Home:168, End:Infinity};
-    resizePanel(values[event.key]);
-  };
-  new ResizeObserver(() => {
-    resize.setAttribute("aria-valuenow", String(root.offsetHeight));
-    resize.setAttribute("aria-valuemax", String(Math.max(220, root.parentElement.clientHeight - 144)));
-  }).observe(root);
-
-  root.classList.toggle("is-readonly", !desktop);
-  $("harness-flow-compact").onclick = () => {
-    $("flow-toggle").click();
-    $("collapse").focus({preventScroll:true});
+  gridToggle.onclick = () => {
+    openChatPane();
+    showBoard(!boardOpen || focused);
   };
   $("harness-readonly").hidden = desktop;
-  resize.hidden = !desktop;
   renderLayout();
   if (desktop) {
     host.onEvent(receive);
@@ -1202,16 +1202,8 @@
   }
 
   window.orchHarness = {
-    desktop, sync, signal,
-    focusCommander() { select("", true); },
-    showBoard(open) {
-      boardOpen = open;
-      if (!open) focused = false;
-      renderLayout();
-      if (open) requestAnimationFrame(() => {
-        if (boardOpen) for (const {agent} of members) showLatest(getView(agent, true));
-      });
-    }
+    desktop, sync, signal, showBoard, focusMember,
+    focusCommander() { focusMember(""); }
   };
 })();
 

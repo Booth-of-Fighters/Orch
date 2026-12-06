@@ -21,7 +21,7 @@ const RETURN_IDS = new Set(["proposal","receipt","approved","rework","accepted",
 
 let state = {project:"", agents:[], runs:[], workflow:null, characters:{}, roles:null};
 let sel = null, tab = "log", logOff = 0, logText = "", logBusy = false;
-let hoverKey = null, collapsed = false, statsMode = false, connected = true;
+let hoverKey = null, collapsed = true, statsMode = false, connected = true;
 let stopUntil = 0, stopBusy = false, copyTimer = 0;
 let flowSig = "", nodeRefs = new Map(), dotRefs = [], buoyRefs = [];
 let rafId = 0, reduced = false, logSeq = 0;
@@ -322,7 +322,7 @@ function showBroadcast(text, color, runId, fullText) {
   dot.style.color = color;
   const bar = $("broadcast");
   bar.classList.toggle("clickable", !!runId);
-  bar.onclick = runId ? () => openRun(runId) : null;
+  bar.onclick = runId ? event => { if (!event.target.closest("button")) openRun(runId); } : null;
 }
 function renderBroadcast() {
   if (Date.now() < portNoticeUntil) {
@@ -403,17 +403,168 @@ function updateTabTitle() {
   document.title = (n > 0 ? "▶ (" + n + ") " : "") + name + "orch · 指挥台";
 }
 
+/* ── 对话栏 / 任务栏 ────────────────────────── */
+const splitStage = $("split-stage");
+const splitResizer = $("split-resizer");
+const paneToggles = {chat:$("pane-chat-toggle"), tasks:$("pane-tasks-toggle")};
+const splitGripWidth = 12;
+const defaultSplitRatio = .46;
+let panes = {chat:true, tasks:true};
+let paneProject = "", frontPane = "chat", tasksYielded = false;
+let splitRatio = clamp(Number(lsGet("orch.splitRatio")) || defaultSplitRatio, .28, .72);
+
+function splitLimits() {
+  const width = splitStage.clientWidth - splitGripWidth;
+  return {width, min:Math.max(.28, 300 / Math.max(600, width))};
+}
+function updateSplitRatio() {
+  const {min} = splitLimits();
+  splitStage.style.setProperty("--split-ratio", splitRatio);
+  splitResizer.setAttribute("aria-valuemin", Math.round(min * 100));
+  splitResizer.setAttribute("aria-valuemax", Math.round((1 - min) * 100));
+  splitResizer.setAttribute("aria-valuenow", Math.round(clamp(splitRatio, min, 1 - min) * 100));
+}
+function saveSplitRatio(ratio) {
+  const {min} = splitLimits();
+  splitRatio = clamp(ratio, min, 1 - min);
+  lsSet("orch.splitRatio", String(splitRatio));
+  updateSplitRatio();
+}
+function applyPaneLayout() {
+  const narrow = splitStage.clientWidth < 860;
+  const tasksOpen = panes.tasks && !tasksYielded;
+  const both = panes.chat && tasksOpen;
+  const mode = both ? "both" : panes.chat ? "chat" : tasksOpen ? "tasks" : "none";
+  const heroChanged = (mode === "none") !== (splitStage.dataset.panes === "none");
+  splitStage.dataset.panes = mode;
+  splitStage.dataset.foreground = frontPane;
+  splitStage.toggleAttribute("data-narrow", narrow);
+  const active = {
+    chat:panes.chat && (!narrow || !both || frontPane === "chat"),
+    tasks:tasksOpen && (!narrow || !both || frontPane === "tasks")
+  };
+  for (const name of ["chat", "tasks"]) {
+    const button = paneToggles[name];
+    const pane = $(button.getAttribute("aria-controls"));
+    button.setAttribute("aria-pressed", String(active[name]));
+    if (!active[name] && pane.contains(document.activeElement)) button.focus({preventScroll:true});
+    pane.inert = !active[name];
+  }
+  if ((!both || narrow) && document.activeElement === splitResizer) paneToggles[frontPane].focus();
+  splitResizer.inert = !both || narrow;
+  updateSplitRatio();
+  syncSideEvents();
+  if (heroChanged) renderFlow();
+  applyCollapsed();
+}
+function savePanes() {
+  if (paneProject) lsSet("orch.panes." + paneProject, JSON.stringify(panes));
+}
+function syncPaneProject(project) {
+  if (project === paneProject) return;
+  paneProject = project;
+  tasksYielded = false;
+  frontPane = "chat";
+  let saved;
+  try { saved = JSON.parse(lsGet("orch.panes." + project)); } catch (err) {}
+  panes = {chat:saved?.chat !== false, tasks:saved?.tasks !== false};
+  applyPaneLayout();
+}
+function togglePane(name) {
+  const pressed = paneToggles[name].getAttribute("aria-pressed") === "true";
+  panes[name] = !pressed;
+  if (!pressed) frontPane = name;
+  if (name === "tasks" || !panes.chat) tasksYielded = false;
+  savePanes();
+  applyPaneLayout();
+}
+function openChatPane() {
+  if (paneToggles.chat.getAttribute("aria-pressed") === "true") return;
+  panes.chat = true;
+  frontPane = "chat";
+  savePanes();
+  applyPaneLayout();
+}
+function setGridRoom(grid) {
+  if (!grid && !tasksYielded) return;
+  const {width, min} = splitLimits();
+  const yieldTasks = grid && panes.chat && panes.tasks && !splitStage.hasAttribute("data-narrow") &&
+    width * clamp(splitRatio, min, 1 - min) < 640;
+  if (tasksYielded === yieldTasks) return;
+  tasksYielded = yieldTasks;
+  applyPaneLayout();
+  if (yieldTasks) showToast("已展宽为四栏对话，切回单栏或点「任务」恢复双栏");
+}
+function bindSplitLayout() {
+  for (const [name, button] of Object.entries(paneToggles)) button.onclick = () => togglePane(name);
+  document.querySelectorAll("[data-restore-panes]").forEach(button => {
+    button.onclick = () => {
+      const mode = button.dataset.restorePanes;
+      panes = {chat:mode !== "tasks", tasks:mode !== "chat"};
+      frontPane = panes.chat ? "chat" : "tasks";
+      tasksYielded = false;
+      savePanes();
+      applyPaneLayout();
+      paneToggles[frontPane].focus({preventScroll:true});
+    };
+  });
+  document.addEventListener("keydown", event => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat ||
+        document.querySelector("dialog[open]") || !$("welcome").hidden || !$("state-card").hidden) return;
+    const action = {"1":paneToggles.chat, "2":paneToggles.tasks, h:$("harness-grid-toggle")}[event.key.toLowerCase()];
+    if (!action) return;
+    event.preventDefault();
+    action.click();
+  });
+  splitResizer.onpointerdown = event => {
+    if (event.button !== 0) return;
+    const start = event.clientX;
+    const {width, min} = splitLimits();
+    const initial = clamp(splitRatio, min, 1 - min);
+    splitResizer.setPointerCapture(event.pointerId);
+    splitStage.setAttribute("data-dragging", "");
+    splitResizer.onpointermove = e => {
+      const ratio = initial + (e.clientX - start) / width;
+      saveSplitRatio(Math.abs(ratio - .5) <= .015 ? .5 : ratio);
+    };
+  };
+  splitResizer.onlostpointercapture = () => {
+    splitResizer.onpointermove = null;
+    splitStage.removeAttribute("data-dragging");
+  };
+  splitResizer.ondblclick = () => saveSplitRatio(defaultSplitRatio);
+  splitResizer.onkeydown = event => {
+    const {min} = splitLimits();
+    const ratio = clamp(splitRatio, min, 1 - min);
+    const values = {ArrowLeft:ratio - .04, ArrowRight:ratio + .04, Home:min, End:1 - min, Enter:defaultSplitRatio};
+    if (!Object.hasOwn(values, event.key)) return;
+    event.preventDefault();
+    saveSplitRatio(values[event.key]);
+  };
+  applyPaneLayout();
+  let measuredWidth = splitStage.clientWidth;
+  new ResizeObserver(() => {
+    const width = splitStage.clientWidth;
+    if (width === measuredWidth) return;
+    measuredWidth = width;
+    applyPaneLayout();
+  }).observe(splitStage);
+}
+
 /* ── 折叠 / 统计 ────────────────────────────── */
-function applyCollapsed(save) {
-  $("flow-fold").classList.toggle("collapsed", collapsed);
-  $("flow-fold").inert = collapsed;
-  $("collapse").textContent = collapsed ? "展开" : "收起";
-  // 折叠后由对话区上方的「协作流转」胶囊负责展开，播报条上不再放第二个「展开」
-  $("flow-toggle").hidden = true;
-  $("flow-toggle").textContent = "展开";
-  if (save) lsSet("orch.collapsed", collapsed ? "1" : "0");
+function applyCollapsed() {
+  const hero = splitStage.dataset.panes === "none";
+  const folded = collapsed && !hero;
+  const fold = $("flow-fold");
+  const compact = $("flow-compact-toggle");
+  compact.hidden = hero;
+  if (folded && fold.contains(document.activeElement)) compact.focus({preventScroll:true});
+  compact.setAttribute("aria-expanded", String(!folded));
+  fold.classList.toggle("collapsed", folded);
+  fold.inert = folded;
+  $("flow-wrap").classList.toggle("is-hero", hero);
+  $("flow-summary").hidden = !hero;
   invalidateOptics();
-  if (!collapsed) { flowSig = ""; renderFlow(); }
 }
 function applyStats(save) {
   if (save) tabOut(flowEl);
@@ -424,18 +575,13 @@ function applyStats(save) {
   moveSegment($("mode-seg"),save);
   if (save) tabIn(flowEl);
 }
-$("collapse").onclick = () => {
-  const focused = document.activeElement === $("collapse");
-  collapsed = true;
-  applyCollapsed(true);
-  if (focused) $("harness-flow-compact").focus();
-};
-$("flow-toggle").onclick = ev => {
-  const focused = document.activeElement === $("flow-toggle");
-  ev.stopPropagation();
-  collapsed = false;
-  applyCollapsed(true);
-  if (focused) $("collapse").focus({preventScroll:true});
+$("flow-compact-toggle").onclick = () => {
+  collapsed = !collapsed;
+  applyCollapsed();
+  if (!collapsed) {
+    renderFlow();
+    moveSegment($("mode-seg"), false);
+  }
 };
 document.querySelectorAll("#mode-seg button").forEach(b => {
   b.onclick = () => {
@@ -984,7 +1130,7 @@ function bindShellUI() {
     });
   }
   document.addEventListener("keydown", ev => {
-    if (document.querySelector("dialog[open]") || (ev.key === "Escape" && commanderFocused())) return;
+    if (document.querySelector("dialog[open]") || ev.defaultPrevented) return;
     if (ev.altKey && !ev.ctrlKey && !ev.metaKey && (ev.code === "KeyC" || ev.key === "c" || ev.key === "C")) {
       ev.preventDefault();
       if (!ev.repeat) toggleCharacterStage();
@@ -1060,6 +1206,7 @@ function apply(data, activitySwitched) {
   state = {project:data.project || "", projectId:data.project_id || "", projectPath:data.project_path || "",
            agents:data.agents || [], runs:data.runs || [], workflow:data.workflow || null,
            threads:data.threads || null, characters:data.characters || {}, roles:data.roles || null};
+  syncPaneProject(state.projectId);
   syncCommanderProject(commanderProject());
   if (sel && !curRun()) closeDrawer();
   renderTop();
@@ -1069,7 +1216,7 @@ function apply(data, activitySwitched) {
   renderFirstRun();
   renderCharacters(projectChanged);
   if (typeof renderRoles === "function") renderRoles();
-  renderEvents();
+  renderEvents(previous);
   renderFlow();
   renderBroadcast();
   $("install-menu-item").hidden = false;
@@ -1205,7 +1352,6 @@ function bootOrchPage() {
   window.orchDesk = {askClose: showCloseDialog, askQuit: askQuit, windowHidden: flag => starfield.hostHidden(flag)};
   window.orchOpenRun = id => openRun(id);
   reduced = motionPreference.matches;
-  collapsed = lsGet("orch.collapsed") === "1";
   statsMode = lsGet("orch.stats") === "1";
   bindDialogMotion();
   starfield.bind();
@@ -1213,7 +1359,8 @@ function bootOrchPage() {
   bindCommander();
   bindOptics();
   bindHistory();
-  applyCollapsed(false);
+  bindSplitLayout();
+  bindFlowViewport();
   applyStats(false);
   try {
     motionPreference.addEventListener("change", e => {

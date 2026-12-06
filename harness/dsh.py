@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import uuid
+from pathlib import Path
 
 from ._rpc import RpcSession
 from .base import error_text
@@ -16,6 +18,11 @@ _TOOL_NAMES = {
 class DshSession(RpcSession):
     agent = "deepseek"
     executable = "dsh"
+    _headless_patch = None
+
+    @property
+    def _sdk_model(self):
+        return self.model or "deepseek-flash"
 
     @property
     def _preset(self):
@@ -37,7 +44,7 @@ class DshSession(RpcSession):
         self._prompt_token = None
 
     def _initialize(self):
-        params = {"cwd": self.root, "provider": "deepseek-account", "model": "deepseek-flash",
+        params = {"cwd": self.root, "provider": "deepseek-account", "model": self._sdk_model,
                   "reasoningEffort": "low", "approvalRequests": self.permission == "ask",
                   "capabilities": {"userQuestions": True}}
         self._handshake("initialize", params, self._initialized)
@@ -58,7 +65,7 @@ class DshSession(RpcSession):
             self._emit({"type": "note", "text": "DeepSeek 上次 SDK 对话无法按当前权限恢复，已开启新会话。"})
         self._session_id = previous if previous and not error else f"session-{uuid.uuid4()}"
         if previous and not error:
-            self._init_event("dsh-sdk", self._session_id, permission_mode=self._preset)
+            self._init_event("dsh-sdk", self._session_id, model=self._sdk_model, permission_mode=self._preset)
         self._mark_ready()
 
     def _prepare_turn(self):
@@ -79,18 +86,46 @@ class DshSession(RpcSession):
         if error:
             self._turn_error(error)
         elif self._session_ids.get("dsh-sdk") != self._session_id:
-            self._init_event("dsh-sdk", self._session_id, model="deepseek-flash", permission_mode=self._preset)
+            self._init_event("dsh-sdk", self._session_id, model=self._sdk_model, permission_mode=self._preset)
 
     def _headless(self, text):
         from orch import resource_path
 
-        argv = [self.command, "--profile", "headless", "--patch", str(resource_path("dsh-headless.patch.yml")),
-                "--json", "--permission-mode", self._preset, "--approval-policy", self._policy]
+        argv = [self.command, "--profile", "headless", "--patch", str(resource_path("dsh-headless.patch.yml"))]
+        if self.model is not None:
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="orch-dsh-model-",
+                                                 suffix=".yml", delete=False) as patch:
+                    self._headless_patch = Path(patch.name)
+                    patch.write(f"- id: agent-default-model\n  config:\n    model: {json.dumps(self.model)}\n")
+            except OSError as exc:
+                self._remove_headless_patch()
+                self._emit({"type": "error", "text": f"无法写入 DeepSeek 模型配置：{exc}"})
+                return False
+            argv += ["--patch", str(self._headless_patch)]
+        argv += ["--json", "--permission-mode", self._preset, "--approval-policy", self._policy]
         if self._session_id:
             argv += ["--session-id", self._session_id]
-        return self._turn_process([*argv, "-"], text)
+        sent = self._turn_process([*argv, "-"], text)
+        if not sent:
+            self._remove_headless_patch()
+        return sent
+
+    def _remove_headless_patch(self):
+        path, self._headless_patch = self._headless_patch, None
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                self._emit({"type": "error", "text": f"无法清理 DeepSeek 模型配置：{exc}"})
+
+    def _exit(self, code, state="exited"):
+        self._remove_headless_patch()
+        super()._exit(code, state)
 
     def _on_exit(self, child, code):
+        if child.one_shot:
+            self._remove_headless_patch()
         if self.protocol == "stream" and self._interrupted:
             self._ready = False
             self._resolve_reason({"kind": "aborted"})
@@ -160,7 +195,7 @@ class DshSession(RpcSession):
     def _sdk_event(self, kind, data):
         if kind == "turn/start":
             if self._session_ids.get("dsh-sdk") != self._session_id:
-                self._init_event("dsh-sdk", self._session_id, model="deepseek-flash", permission_mode=self._preset)
+                self._init_event("dsh-sdk", self._session_id, model=self._sdk_model, permission_mode=self._preset)
         elif kind == "assistant/message":
             blocks = (data.get("message") or {}).get("content") or []
             for block in blocks:
@@ -235,7 +270,7 @@ class DshSession(RpcSession):
         kind = message.get("type")
         if kind == "session":
             self._session_id = message.get("sessionId")
-            self._init_event("dsh-headless", self._session_id, permission_mode=self._preset)
+            self._headless_init(message)
         elif kind == "text":
             text = message.get("text") or ""
             self._assistant(text)
@@ -247,9 +282,15 @@ class DshSession(RpcSession):
         elif kind == "final":
             self._session_id = message.get("sessionId") or self._session_id
             if self._session_id != self._session_ids.get("dsh-headless"):
-                self._init_event("dsh-headless", self._session_id, permission_mode=self._preset)
+                self._headless_init(message)
             if not self._emitted_text:
                 self._assistant(message.get("text") or "")
             self._resolve_reason(message.get("reason") or {})
         elif kind == "error":
             self._turn_error(message.get("message"))
+
+    def _headless_init(self, message):
+        fields = {"permission_mode": self._preset}
+        if message.get("model"):
+            fields["model"] = message["model"]
+        self._init_event("dsh-headless", self._session_id, **fields)
