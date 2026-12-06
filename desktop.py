@@ -463,6 +463,67 @@ def _post_json(url: str, payload: dict, timeout: float = 2.0) -> dict | None:
         return json.loads(res.read().decode("utf-8") or "null")
 
 
+def _evaluate_js_async(window, script: str, name: str = "orch-js") -> None:
+    """在另一条线程里让页面执行一段脚本，不等结果。
+
+    pywebview 的 evaluate_js 要等窗口线程把结果送回来。closing 事件的回调本身就跑在窗口线程上，
+    在那里直接调用等于自己等自己：脚本已经发给页面（对话框会弹出来），窗口线程却永远卡在等待上。
+    凡是可能在窗口线程上执行的地方，都走这里。
+    """
+    if window is None:
+        return
+
+    def run():
+        try:
+            window.evaluate_js(script)
+        except Exception:
+            pass
+
+    threading.Thread(target=run, daemon=True, name=name).start()
+
+
+_memory_target_warned = False
+
+
+def _set_webview_memory_target(window, low: bool) -> bool:
+    """窗口看不见时请 WebView2 把内存占用目标调低，回来时调回正常。返回这次有没有把请求交出去。
+
+    走的是 WebView2 自己的 MemoryUsageTargetLevel（微软文档：尽力而为，脚本照常运行；
+    回到前台时要由应用自己调回 Normal）。要穿过 pywebview 去拿底层控件，拿不到、版本不支持、
+    设置失败都只记一次日志，不影响别的功能。用 BeginInvoke 投递到窗口线程，不等结果，所以不会卡住调用方。
+    """
+    global _memory_target_warned
+    if os.name != "nt" or window is None:
+        return False
+    try:
+        form = getattr(window, "native", None)
+        control = getattr(getattr(form, "browser", None), "webview", None)
+        if form is None or control is None:
+            return False
+        import clr  # noqa: F401  pythonnet；pywebview 已经加载过，这里只是保证下面两行能导入
+        from System import Action
+        from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level
+
+        def apply():
+            global _memory_target_warned
+            try:
+                core = control.CoreWebView2
+                if core is not None:
+                    core.MemoryUsageTargetLevel = Level.Low if low else Level.Normal
+            except Exception as exc:       # 在窗口线程里抛出去会弹未处理异常，必须就地吞掉
+                if not _memory_target_warned:
+                    _memory_target_warned = True
+                    _log(f"调整 WebView2 内存目标失败：{exc}")
+
+        form.BeginInvoke(Action(apply))
+        return True
+    except Exception as exc:
+        if not _memory_target_warned:
+            _memory_target_warned = True
+            _log(f"调整 WebView2 内存目标失败：{exc}")
+        return False
+
+
 def _same_path(a, b) -> bool:
     try:
         return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
@@ -604,7 +665,8 @@ class Api:
 
     def console_poll(self, since, wait_ms=400):
         project_id, session = self._terminal_session()
-        available, reason = self._shell.console_pool.available()
+        available, reason = self._shell.console_pool.available(self._shell.chat_mode()
+                                                               or getattr(session, "kind", "") == "chat")
         data, seq, state = "", 0, "exited"
         if session is not None:
             cursor = max(0, since) if type(since) is int else 0
@@ -612,7 +674,48 @@ class Api:
             data, seq = session._poll(cursor, timeout)
             state = session.state()
         return {"data": data, "seq": seq, "state": state, "project_id": project_id,
-                "available": available, "reason": reason}
+                "available": available, "reason": reason,
+                "kind": getattr(session, "kind", "terminal") if session is not None else ""}
+
+    # ── 聊天模式 ──────────────────────────────────────────────
+    # 和终端一样只走这条窗口内部通道：没有能发消息或回答确认的 HTTP 接口。
+    def _chat_session(self):
+        project_id, session = self._terminal_session()
+        if session is None or getattr(session, "kind", "") != "chat":
+            return project_id, None
+        return project_id, session
+
+    def chat_poll(self, since, wait_ms=800):
+        project_id, session = self._chat_session()
+        if session is None:
+            return {"chat": False, "events": [], "seq": 0, "reset": False, "state": "exited",
+                    "project_id": project_id}
+        cursor = max(0, since) if type(since) is int else 0
+        timeout = min(max(0, wait_ms), 5000) / 1000 if type(wait_ms) is int else 0
+        events, seq, reset = session.events_since(cursor, timeout)
+        return {"chat": True, "events": events, "seq": seq, "reset": reset, "state": session.state(),
+                "project_id": project_id}
+
+    def chat_send(self, text):
+        _, session = self._chat_session()
+        if self._shell.quitting or session is None or not isinstance(text, str) or len(text) > 200_000:
+            return False
+        return session.send(text)
+
+    def chat_decide(self, request_id, allow, message="", answers=None):
+        """用户在窗口里点了「允许这一次」或「拒绝」，或回答了 Claude 的提问。"""
+        _, session = self._chat_session()
+        if self._shell.quitting or session is None or not isinstance(request_id, str) or type(allow) is not bool:
+            return False
+        if not isinstance(message, str) or len(message) > 2000:
+            return False
+        if answers is not None and not isinstance(answers, dict):
+            return False
+        return session.decide(request_id, allow, message, answers)
+
+    def chat_interrupt(self):
+        _, session = self._chat_session()
+        return bool(session is not None and session.interrupt())
 
     def console_stop(self):
         with self._shell._console_lock:
@@ -711,20 +814,28 @@ class Shell:
         return key, self.console_pool.get(key)
 
     def console_summary(self) -> dict:
-        available, _ = self.console_pool.available()
+        available, _ = self.console_pool.available(self.chat_mode())
         return {"available": available, "sessions": self.console_pool.summary()}
+
+    def chat_mode(self) -> bool:
+        """指挥席是聊天界面还是内置终端。改设置后，对下一次启动的会话生效。"""
+        try:
+            return self.app.settings().get("launch_claude") == "chat"
+        except Exception:
+            return False
 
     def start_console(self, ctx, resume=None) -> dict:
         with self._console_lock:
             if self.quitting or ctx is None or not (ctx.root / "agents.toml").is_file():
                 return {"ok": False, "reason": "请先打开项目"}
-            available, reason = self.console_pool.available()
+            chat = self.chat_mode()
+            available, reason = self.console_pool.available(chat)
             if not available:
                 return {"ok": False, "reason": reason}
             if resume is None:
                 resume = self.app.settings()["console_resume"]
             try:
-                session = self.console_pool.start(self.orch.project_id(ctx.root), str(ctx.root), resume)
+                session = self.console_pool.start(self.orch.project_id(ctx.root), str(ctx.root), resume, chat)
             except Exception as exc:
                 _log(f"启动 Claude 失败：{exc}")
                 return {"ok": False, "reason": f"启动 Claude 失败：{exc}"}
@@ -768,7 +879,7 @@ class Shell:
         if ctx is None or ctx.root.name.casefold() == "demo-project" or self.current_ctx() is not ctx:
             return
         settings = self.app.settings()
-        if settings["launch_claude"] == "embedded":
+        if settings["launch_claude"] in ("chat", "embedded"):
             self.start_console(ctx, settings["console_resume"])
         elif settings["launch_claude"] == "external":
             self.external_console(ctx, automatic=True)
@@ -961,19 +1072,18 @@ class Shell:
         不指望 WebView2 自己的可见性事件一定会到。放在线程里跑，不挡住关窗和托盘的操作；
         页面还没加载好或调用失败都不要紧，页面收到真实输入时会自己恢复。
         """
-        window = self.window
-        if window is None:
-            return
         script = ("window.orchDesk && window.orchDesk.windowHidden && "
                   f"window.orchDesk.windowHidden({'true' if hidden else 'false'})")
+        _evaluate_js_async(self.window, script, "orch-window-visibility")
+        self._memory_low = _set_webview_memory_target(self.window, hidden) and hidden
 
-        def run():
-            try:
-                window.evaluate_js(script)
-            except Exception:
-                pass
-
-        threading.Thread(target=run, daemon=True, name="orch-window-visibility").start()
+    def restore_memory_target_if_visible(self, focused: bool):
+        """保险：窗口已经在前台，内存目标却还是低档（某条显示窗口的路径没通知到）时调回来。"""
+        if focused and getattr(self, "_memory_low", False):
+            self._memory_low = False
+            _set_webview_memory_target(self.window, False)
+            _evaluate_js_async(self.window, "window.orchDesk && window.orchDesk.windowHidden && "
+                               "window.orchDesk.windowHidden(false)", "orch-window-visibility")
 
     def _show_window(self, window, hwnd=None):
         if window is None:
@@ -1168,11 +1278,8 @@ class Shell:
                 return False
             self.quitting = True
             return True
-        if self.window is not None:
-            try:
-                self.window.evaluate_js("window.orchDesk && window.orchDesk.askClose()")
-            except Exception:
-                pass
+        # 这个回调跑在窗口线程上，不能在这里等页面的返回值（见 _evaluate_js_async 的说明）。
+        _evaluate_js_async(self.window, "window.orchDesk && window.orchDesk.askClose()", "orch-ask-close")
         return False
 
     def close_choice(self, choice: str, remember: bool):
@@ -1535,6 +1642,7 @@ class Tray:
         except Exception:
             pass
         focused = _foreground_is(shell.hwnd)
+        shell.restore_memory_target_if_visible(focused)
         if shell.console_window is not None and not focused:
             focused = _foreground_is(_find_hwnd(shell.console_window))
         if self._notify_approval(pending, focused):
@@ -1631,6 +1739,37 @@ def _focus_existing(orch, root: str | None) -> int:
     return 0
 
 
+def _chat_selftest() -> int:
+    """聊天通道自检：用一段 PowerShell 冒充 Claude，只回握手那一句。验证打包后管道、编码和读取线程都通。"""
+    import base64
+
+    from chat import ChatSession
+
+    script = ("$line = [Console]::In.ReadLine(); $req = $line | ConvertFrom-Json; "
+              "$reply = @{type='control_response'; response=@{subtype='success'; request_id=$req.request_id; "
+              "response=@{}}} | ConvertTo-Json -Compress -Depth 5; "
+              "[Console]::Out.WriteLine($reply); [Console]::Out.Flush(); [Console]::In.ReadLine() | Out-Null")
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    session = ChatSession("selftest", str(Path.cwd()),
+                          ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded])
+    try:
+        session.start()
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            state = session.state()
+            if state == "ready":
+                return 0
+            if state == "exited":
+                break
+            time.sleep(0.05)
+        _log("聊天通道自检失败：没有完成握手")
+    except Exception as exc:
+        _log(f"聊天通道自检失败：{exc}")
+    finally:
+        session.stop(timeout=1)
+    return 1
+
+
 def _console_selftest() -> int:
     session = ConsoleSession("selftest", str(Path.cwd()), ["cmd", "/c", "echo orch-pty-ok"])
     try:
@@ -1640,7 +1779,7 @@ def _console_selftest() -> int:
         while (remaining := deadline - time.monotonic()) > 0:
             _, seq = session._poll(seq, remaining)
             if "orch-pty-ok" in session.buffer.since(0)[0]:
-                return 0
+                return _chat_selftest()
             if session._reader_done.is_set():
                 break
         _log("内置终端自检失败：未读回 orch-pty-ok")

@@ -421,7 +421,7 @@ def project_id(path: str | Path) -> str:
 
 _SETTING_DEFAULTS = {
     "restore_last_project": True,
-    "launch_claude": "embedded",
+    "launch_claude": "chat",
     "console_resume": True,
     "autostart_tray": False,
     "console_width": 420,
@@ -429,12 +429,14 @@ _SETTING_DEFAULTS = {
     "auto_model": False,
     "theme": "twilight",
     "starfield": "dynamic",
+    "vram": "standard",
 }
 _SETTING_CHOICES = {
-    "launch_claude": ("embedded", "external", "manual"),
+    "launch_claude": ("chat", "embedded", "external", "manual"),      # chat：聊天界面；embedded：内置终端
     "close_behavior": ("ask", "tray", "quit"),
     "theme": ("twilight", "lumen"),
     "starfield": ("dynamic", "static", "off"),
+    "vram": ("standard", "saver"),      # saver：工作区面板不模糊背景，星图按 100% 分辨率画
 }
 _XTERM_ASSETS = {
     f"/assets/vendor/xterm/{name}": content_type

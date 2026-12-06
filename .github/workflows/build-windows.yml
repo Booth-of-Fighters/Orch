@@ -1,5 +1,5 @@
 # 在 GitHub 的 Windows 机器上打包 Orch：跑测试，运行仓库自己的 build.ps1，
-# 产出安装包和便携版 zip，挂在这次运行的 Artifacts 里。
+# 产出安装包（.exe，可直接下载）和便携版 zip，挂在这次运行的 Artifacts 里。
 # 触发方式：推送到 main，或在 Actions 页面手动点 Run workflow。
 name: Build Windows
 
@@ -46,7 +46,8 @@ jobs:
           PYTHONUTF8: '1'
         run: >
           python -m unittest -v
-          tests.test_accounts tests.test_console tests.test_console_api tests.test_console_ui
+          tests.test_accounts tests.test_chat tests.test_chat_ui tests.test_closing
+          tests.test_console tests.test_console_api tests.test_console_ui
           tests.test_dashboard tests.test_desktop_core tests.test_desktop_shell
           tests.test_flow_layout tests.test_follow tests.test_glass_ui tests.test_history tests.test_lanes
           tests.test_privacy_scan tests.test_release tests.test_skills_note tests.test_threads
@@ -68,12 +69,20 @@ jobs:
           $env:ORCH_PYTHON = Join-Path $env:pythonLocation 'python.exe'
           ./build.ps1
 
-      - name: Upload installer and portable zip
-        uses: actions/upload-artifact@v4
+      # archive: false（upload-artifact v7 起支持）：不再套一层 zip，在网页上点开就是 .exe 本身。
+      # 这种方式一次只能传一个文件，文件名就是 Artifact 的名字，所以安装包和便携版分两步传。
+      - name: Upload installer (.exe)
+        uses: actions/upload-artifact@v7
         with:
-          name: Orch-windows-${{ github.sha }}
-          path: |
-            dist/Orch-Setup-*-win64.exe
-            dist/Orch-Portable-*-win64.zip
+          path: dist/Orch-Setup-*-win64.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/Orch-Portable-*-win64.zip
+          archive: false
           if-no-files-found: error
           retention-days: 30

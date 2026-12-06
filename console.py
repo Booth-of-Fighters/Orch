@@ -225,10 +225,11 @@ class ConsoleSession:
 
 
 class ConsolePool:
-    def __init__(self, max_live: int = 3, idle_minutes: int = 30, spawn=None, claude_path=None):
+    def __init__(self, max_live: int = 3, idle_minutes: int = 30, spawn=None, claude_path=None, chat_spawn=None):
         self._max_live = max_live
         self._idle_seconds = idle_minutes * 60
         self._spawn = spawn
+        self._chat_spawn = chat_spawn
         self._claude_path = claude_path
         self._sessions: dict[str, ConsoleSession] = {}
         self._lock = threading.RLock()
@@ -236,9 +237,11 @@ class ConsolePool:
     def _command(self) -> str | None:
         return self._claude_path or shutil.which("claude")
 
-    def available(self) -> tuple[bool, str]:
+    def available(self, chat: bool = False) -> tuple[bool, str]:
         if not self._command():
             return False, "找不到 claude 命令"
+        if chat:                    # 聊天模式走管道，不需要 pywinpty
+            return True, ""
         if self._spawn is None and _winpty() is None:
             return False, "内置终端不可用（pywinpty）"
         return True, ""
@@ -247,7 +250,7 @@ class ConsolePool:
         with self._lock:
             return self._sessions.get(project_id)
 
-    def start(self, project_id: str, root: str, resume: bool = True) -> ConsoleSession:
+    def start(self, project_id: str, root: str, resume: bool = True, chat: bool = False) -> ConsoleSession:
         with self._lock:
             current = self._sessions.get(project_id)
             if current is not None and current.alive():
@@ -267,7 +270,11 @@ class ConsolePool:
                         idle.append((activity, session))
                 if idle:
                     min(idle, key=lambda item: item[0])[1].stop()
-            session = ConsoleSession(project_id, root, build_claude_cmd(claude, resume), spawn=self._spawn)
+            if chat:
+                from chat import ChatSession, build_chat_cmd
+                session = ChatSession(project_id, root, build_chat_cmd(claude, resume), spawn=self._chat_spawn)
+            else:
+                session = ConsoleSession(project_id, root, build_claude_cmd(claude, resume), spawn=self._spawn)
             session.start()
             self._sessions[project_id] = session
             return session
@@ -284,7 +291,7 @@ class ConsolePool:
             for key, session in self._sessions.items():
                 state = session.state()
                 result[key] = {"state": state, "root": session.root, "alive": state != "exited",
-                               "started_at": session.started_at}
+                               "started_at": session.started_at, "kind": getattr(session, "kind", "terminal")}
             return result
 
     def shutdown_all(self, timeout: float = 3.0) -> int:
