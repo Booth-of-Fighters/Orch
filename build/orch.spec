@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_submodules
 from PyInstaller.utils.win32.versioninfo import (
     FixedFileInfo, StringFileInfo, StringStruct, StringTable,
     VarFileInfo, VarStruct, VSVersionInfo,
@@ -41,99 +41,65 @@ def windows_version(filename, description):
     )
 
 
-winpty_datas, winpty_binaries, winpty_hiddenimports = collect_all("winpty", include_py_files=False)
-
 hiddenimports = [
-    "chat",
-    "console",
-    "webview.platforms.edgechromium",
-    "webview.platforms.winforms",
-    "clr",
-    "clr_loader",
-    "pythonnet",
-    "pystray._win32",
-    *collect_submodules("clr_loader"),
-    *collect_submodules("pythonnet"),
-    *winpty_hiddenimports,
+    "harness",
+    *collect_submodules("harness"),
+    "procs",
+    "roles",
+    "runtime_bridge",
 ]
 
-# The webview hook collects the Windows assemblies and native loaders in lib/.
-# Keep the JS and managed Python.NET assemblies at their package-relative paths.
 datas = [
-    (str(root / "dashboard.html"), "."),
     (str(root / "ui"), "ui"),
     (str(version_file), "."),
     (str(root / "dsh-headless.patch.yml"), "."),
     (str(root / "skills"), "skills"),
-    (str(demo), "templates/demo-project"),
-    (str(root / "docs" / "QUICKSTART.md"), "docs"),
-    *collect_data_files("webview", subdir="js"),
-    *collect_data_files("pythonnet", subdir="runtime"),
-    *collect_data_files("clr_loader"),
-    *winpty_datas,
+    (str(root / "templates"), "templates"),
 ]
-xterm_dir = root / "assets" / "vendor" / "xterm"
-for name in ("xterm.js", "xterm.css", "addon-fit.js", "LICENSE-xterm.txt", "LICENSE-addon-fit.txt"):
-    datas.append((str(xterm_dir / name), "assets/vendor/xterm"))
 
-fonts = root / "assets" / "fonts"
-for path in sorted(fonts.iterdir()):
-    if path.is_file() and path.suffix in (".woff2", ".txt"):
-        datas.append((str(path), "assets/fonts"))
+# Ship the artwork the dashboard actually uses. Raw sources, prompt notes and the
+# xterm bundle stay out of the runtime: the shell no longer renders a terminal.
+asset_excludes = {
+    ("vendor", "xterm"),
+    ("brand", "raw"),
+    ("brand", "prompts"),
+    ("characters", "raw"),
+    ("characters", "ref"),
+    ("characters", "prompts"),
+}
+assets = root / "assets"
+for path in sorted(assets.rglob("*")):
+    if not path.is_file():
+        continue
+    relative = path.relative_to(assets)
+    if any(relative.parts[:len(prefix)] == prefix for prefix in asset_excludes):
+        continue
+    datas.append((str(path), f"assets/{relative.parent.as_posix()}"))
 
-brand = root / "assets" / "brand"
-# Pack top-level artwork and icons, excluding the raw/ and prompts/ directories.
-datas.extend((str(path), "assets/brand") for path in sorted(brand.iterdir()) if path.is_file())
-for character in ("claude", "chatgpt", "gemini", "deepseek"):
-    directory = root / "assets" / "characters" / character
-    datas.extend((str(path), directory.relative_to(root).as_posix())
-                 for path in sorted(directory.glob("*.webp")) if path.is_file())
-
-cli = Analysis(
+analysis = Analysis(
     [str(root / "orch.py")],
     pathex=[str(root)],
-    binaries=winpty_binaries,
-    datas=datas,
-    hiddenimports=[*hiddenimports, "desktop"],
-)
-desktop = Analysis(
-    [str(root / "desktop.py")],
-    pathex=[str(root)],
-    binaries=winpty_binaries,
     datas=datas,
     hiddenimports=hiddenimports,
+    excludes=["webview", "clr", "clr_loader", "pythonnet", "pystray", "winpty"],
 )
 
-cli_exe = EXE(
-    PYZ(cli.pure),
-    cli.scripts,
+runtime_exe = EXE(
+    PYZ(analysis.pure),
+    analysis.scripts,
     exclude_binaries=True,
-    name="orch",
+    name="orch-runtime",
     console=True,
     contents_directory="_internal",
     icon=icon,
-    version=windows_version("orch.exe", "Orch Command Line"),
-    upx=False,
-)
-desktop_exe = EXE(
-    PYZ(desktop.pure),
-    desktop.scripts,
-    exclude_binaries=True,
-    name="orch-desk",
-    console=False,
-    contents_directory="_internal",
-    icon=icon,
-    version=windows_version("orch-desk.exe", "Orch Desktop"),
+    version=windows_version("orch-runtime.exe", "Orch Runtime"),
     upx=False,
 )
 
-collect = COLLECT(
-    cli_exe,
-    desktop_exe,
-    cli.binaries,
-    desktop.binaries,
-    cli.datas,
-    desktop.datas,
-    name="Orch",
+COLLECT(
+    runtime_exe,
+    analysis.binaries,
+    analysis.datas,
+    name="OrchRuntime",
     upx=False,
 )

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -11,12 +12,26 @@ import tomllib
 import unittest
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import orch  # noqa: E402
+
+
+def temp_dir(prefix="orch-release-"):
+    """DSH 沙箱里 mkdtemp 建出的 0700 目录读不了，退回工作区里的临时目录。"""
+    try:
+        path = Path(tempfile.mkdtemp(prefix=prefix))
+        (path / "probe").mkdir()
+        (path / "probe").rmdir()
+        return path
+    except (PermissionError, OSError):
+        path = ROOT / ".tmp-test" / f"release-{uuid.uuid4().hex[:8]}"
+        path.mkdir(parents=True)
+        return path
 
 
 class VersionTest(unittest.TestCase):
@@ -69,25 +84,25 @@ class DefaultConfigTest(unittest.TestCase):
         self.assertIn("### 记忆（Nowledge Mem，只有总指挥读写）", root)
 
     def test_init_update_claude_refreshes_only_the_orch_section(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            stale = "# 我的项目\n\n自己写的说明\n\n<!-- orch:start -->\n旧版流程\n<!-- orch:end -->\n\n## 结尾的笔记\n"
-            (root / "CLAUDE.md").write_text(stale, encoding="utf-8")
-            orch.init_project(root)                       # 默认不动已有的那一段
-            self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), stale)
-            made = orch.init_project(root, update_claude=True)
-            text = (root / "CLAUDE.md").read_text(encoding="utf-8")
-            self.assertTrue(any(m.startswith("CLAUDE.md") for m in made))
-            self.assertNotIn("旧版流程", text)
-            self.assertIn("### 记忆（Nowledge Mem", text)
-            self.assertTrue(text.startswith("# 我的项目\n\n自己写的说明\n\n<!-- orch:start -->"))
-            self.assertTrue(text.endswith("<!-- orch:end -->\n\n## 结尾的笔记\n"))
-            self.assertEqual(text.count("<!-- orch:start -->"), 1)
-            self.assertEqual(orch.init_project(root, update_claude=True), [])   # 已是最新就不再改
+        root = temp_dir()
+        self.addCleanup(shutil.rmtree, root, True)
+        stale = "# 我的项目\n\n自己写的说明\n\n<!-- orch:start -->\n旧版流程\n<!-- orch:end -->\n\n## 结尾的笔记\n"
+        (root / "CLAUDE.md").write_text(stale, encoding="utf-8")
+        orch.init_project(root)                       # 默认不动已有的那一段
+        self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), stale)
+        made = orch.init_project(root, update_claude=True)
+        text = (root / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertTrue(any(m.startswith("CLAUDE.md") for m in made))
+        self.assertNotIn("旧版流程", text)
+        self.assertIn("### 记忆（Nowledge Mem", text)
+        self.assertTrue(text.startswith("# 我的项目\n\n自己写的说明\n\n<!-- orch:start -->"))
+        self.assertTrue(text.endswith("<!-- orch:end -->\n\n## 结尾的笔记\n"))
+        self.assertEqual(text.count("<!-- orch:start -->"), 1)
+        self.assertEqual(orch.init_project(root, update_claude=True), [])   # 已是最新就不再改
 
     def test_builtin_placeholders_expand(self):
-        d = Path(tempfile.mkdtemp())
+        d = temp_dir()
+        self.addCleanup(shutil.rmtree, d, True)
         (d / "agents.toml").write_text(orch.DEFAULT_AGENTS_TOML, encoding="utf-8")
         ctx = orch.Ctx(d)
         note = orch.skills_note(ctx, "做一个页面")
@@ -100,7 +115,8 @@ class DefaultConfigTest(unittest.TestCase):
 
 class CliBlockTest(unittest.TestCase):
     def test_missing_cli_is_skipped(self):
-        d = Path(tempfile.mkdtemp())
+        d = temp_dir()
+        self.addCleanup(shutil.rmtree, d, True)
         (d / "agents.toml").write_text(
             '[agents.codex]\ncmd = ["definitely-not-installed-xyz"]\n'
             '[agents.deepseek]\ncmd = ["%s"]\n' % sys.executable.replace("\\", "/"), encoding="utf-8")
@@ -115,7 +131,8 @@ class CliBlockTest(unittest.TestCase):
 
 class ServerTest(unittest.TestCase):
     def setUp(self):
-        self.base = Path(tempfile.mkdtemp())
+        self.base = temp_dir()
+        self.addCleanup(shutil.rmtree, self.base, True)
         self.env = mock.patch.dict(os.environ, {"ORCH_APP_DIR": str(self.base / "app"), "ORCH_NO_DASHBOARD": "1"})
         self.env.start()
         self.proj = self.base / "p"
@@ -178,6 +195,72 @@ class ServerTest(unittest.TestCase):
         if ico.is_file():
             with urllib.request.urlopen(self.url + "/favicon.ico", timeout=5) as r:
                 self.assertEqual(r.status, 200)
+
+
+class PackagingTest(unittest.TestCase):
+    """0.7 起用 PyInstaller 运行时 + electron-builder 打包（规范 §10）。"""
+
+    def test_version_is_070_everywhere(self):
+        self.assertEqual((ROOT / "VERSION").read_text(encoding="utf-8").strip(), "0.7.0")
+        pkg = json.loads((ROOT / "electron" / "package.json").read_text(encoding="utf-8"))
+        self.assertEqual(pkg["version"], "0.7.0")
+        lock = json.loads((ROOT / "electron" / "package-lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(lock["version"], "0.7.0")
+        self.assertEqual(lock["packages"][""]["version"], "0.7.0")
+
+    def test_pyinstaller_builds_runtime_only(self):
+        spec = (ROOT / "build" / "orch.spec").read_text(encoding="utf-8")
+        self.assertIn('name="orch-runtime"', spec)
+        self.assertNotIn("desktop.py", spec)
+        self.assertNotIn("orch-desk.exe", spec)
+        for module in ("harness", "procs", "roles", "runtime_bridge"):
+            self.assertIn(module, spec, module)
+        for legacy in ("webview", "pythonnet", "pystray", "winpty"):
+            self.assertIn(legacy, spec, legacy)   # 出现在 excludes 里
+        self.assertNotIn('"chat"', spec)
+        self.assertNotIn('"console"', spec)
+        self.assertIn('("vendor", "xterm")', spec)
+
+    def test_electron_builder_configuration(self):
+        pkg = json.loads((ROOT / "electron" / "package.json").read_text(encoding="utf-8"))
+        build = pkg["build"]
+        self.assertEqual(build["appId"], "io.github.nitrobenzene05.orch")
+        self.assertEqual(build["productName"], "Orch")
+        self.assertEqual(build["directories"]["output"], "../dist")
+        self.assertEqual(build["electronLanguages"], ["zh-CN", "en-US"])
+        self.assertEqual(build["artifactName"], "Orch-Portable-${version}-win64.${ext}")
+        self.assertEqual(build["extraResources"][0]["to"], "runtime")
+        self.assertEqual(build["win"]["target"],
+                         [{"target": "nsis", "arch": ["x64"]}, {"target": "zip", "arch": ["x64"]}])
+        nsis = build["nsis"]
+        self.assertIs(nsis["oneClick"], False)
+        self.assertIs(nsis["perMachine"], False)
+        self.assertEqual(nsis["artifactName"], "Orch-Setup-${version}-win64.${ext}")
+        self.assertEqual(nsis["installerLanguages"], ["zh_CN", "en_US"])
+        self.assertIs(nsis["multiLanguageInstaller"], True)
+        self.assertIs(nsis["createDesktopShortcut"], False)   # 由 installer.nsh 的页面让用户选
+        self.assertEqual(nsis["include"], "installer.nsh")
+        self.assertTrue((ROOT / "build" / "installer.nsh").is_file())
+
+    def test_build_script_uses_electron_not_inno(self):
+        script = (ROOT / "build.ps1").read_text(encoding="utf-8")
+        for step in ("build/orch.spec", "check_privacy.py", "Invoke-Checked $npm @('ci')",
+                     "electron-builder", "--smoke", "win-unpacked",
+                     "Orch-Setup-", "Orch-Portable-", "SHA256", "icacls"):
+            self.assertIn(step, script, step)
+        for gone in ("ISCC", "Inno Setup", "installer.iss", "orch-desk.exe --smoke"):
+            self.assertNotIn(gone, script, gone)
+        self.assertFalse((ROOT / "build" / "installer.iss").exists())
+
+    def test_ci_workflow_builds_electron(self):
+        workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+        self.assertIn("actions/setup-node@v4", workflow)
+        self.assertIn("node-version: '20'", workflow)
+        self.assertIn("./build.ps1", workflow)
+        self.assertIn("dist/Orch-Setup-*-win64.exe", workflow)
+        self.assertIn("dist/Orch-Portable-*-win64.zip", workflow)
+        self.assertNotIn("innosetup", workflow.lower())
+        self.assertNotIn("pywebview", workflow.lower())
 
 
 class RepoFilesTest(unittest.TestCase):

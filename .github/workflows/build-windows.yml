@@ -27,7 +27,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -35,33 +35,22 @@ jobs:
         with:
           python-version: '3.13'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: electron/package-lock.json
+
       - name: Install build dependencies
-        run: python -m pip install --upgrade pip pyinstaller pywebview pystray Pillow pywinpty
+        run: python -m pip install --upgrade pip pyinstaller Pillow
 
-      # test_audio 和 test_demo 检查的是宣传视频的渲染产物，仓库里没有这些文件，和打包无关。
-      - name: Unit tests
-        env:
-          PYTHONUTF8: '1'
-        run: >
-          python -m unittest -v
-          tests.test_accounts tests.test_settings_api
-          tests.test_dashboard tests.test_desktop_core tests.test_desktop_shell
-          tests.test_flow_layout tests.test_follow tests.test_glass_ui tests.test_history tests.test_lanes
-          tests.test_privacy_scan tests.test_release tests.test_skills_note tests.test_threads
-          tests.test_v06_backend tests.test_v06_ui tests.test_vram
-
-      - name: Make sure Inno Setup is available
-        shell: pwsh
-        run: |
-          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path -LiteralPath $iscc)) {
-            choco install innosetup --yes --no-progress
-          }
-
+      # build.ps1 里已经跑同一组单元测试；这里不再重复跑一遍。
       # build.ps1 默认用 py -3.13 找 Python，那可能是机器上另一份没装依赖的。
       # 这里用完整路径指定上面装好依赖的这一份（只写 python 会匹配到机器上的好几个）。
-      - name: Build (PyInstaller + smoke test + installer)
+      - name: Build (PyInstaller runtime + electron-builder + smoke test)
         shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           $env:ORCH_PYTHON = Join-Path $env:pythonLocation 'python.exe'
           ./build.ps1

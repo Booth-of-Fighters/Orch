@@ -112,7 +112,7 @@ def scan(bundle, patterns, username=""):
                         member = f"{where}!{entry.filename}"
                         check_bytes(member, entry.filename.encode(), patterns, hits)
                         check_bytes(member, archive.read(entry), patterns, hits)
-            if where in {"orch.exe", "orch-desk.exe"}:
+            if path.suffix.lower() == ".exe" and path.name.startswith("orch"):
                 check_pyinstaller(path, where, patterns, hits)
     if not file_count:
         raise RuntimeError("bundle contains no files")

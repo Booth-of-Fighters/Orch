@@ -13,11 +13,62 @@
   "build": {
     "appId": "io.github.nitrobenzene05.orch",
     "productName": "Orch",
+    "artifactName": "Orch-Portable-${version}-win64.${ext}",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "directories": {
+      "output": "../dist",
+      "buildResources": "../build"
+    },
+    "npmRebuild": false,
     "files": [
       "*.js",
       "preload.cjs",
       "package.json",
       "!dev-runtime-stub.py"
-    ]
+    ],
+    "extraResources": [
+      {
+        "from": "../dist/OrchRuntime",
+        "to": "runtime"
+      }
+    ],
+    "win": {
+      "icon": "orch.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Orch",
+      "installerIcon": "orch.ico",
+      "uninstallerIcon": "orch.ico",
+      "installerLanguages": [
+        "zh_CN",
+        "en_US"
+      ],
+      "multiLanguageInstaller": true,
+      "displayLanguageSelector": true,
+      "include": "installer.nsh",
+      "artifactName": "Orch-Setup-${version}-win64.${ext}"
+    }
   }
 }
