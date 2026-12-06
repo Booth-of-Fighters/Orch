@@ -74,14 +74,15 @@ class SessionPool:
         session.start(resume=resume)
         return session.state() not in _INACTIVE
 
-    def send(self, project_id, agent, text, mode="send") -> bool:
-        if not isinstance(text, str) or not text.strip() or mode not in ("send", "queue", "interrupt"):
+    def send(self, project_id, agent, text, mode="send", attachments=None) -> bool:
+        if not isinstance(text, str) or not (text.strip() or attachments) or mode not in ("send", "queue", "interrupt"):
             return False
         with self._lock:
             key = (project_id, agent)
             if not self._start(key, resume=True):
                 return False
-            sent = self._sessions[key].send(text, mode=mode)
+            options = {"attachments": attachments} if attachments else {}
+            sent = self._sessions[key].send(text, mode=mode, **options)
             if sent:
                 self._activity[key] = time.time()
             return sent

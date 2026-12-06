@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 from ._rpc import CLIENT, RpcSession
+from .attachments import image_paths
 from .base import Session, error_text
 
 _COMMAND = "item/commandExecution/requestApproval"
@@ -105,18 +106,21 @@ class CodexSession(RpcSession):
     def _prepare_turn(self):
         self._exec_thread = self._session_ids.get("codex") if self._resume else None
 
-    def _send_prompt(self, text):
+    def _send_prompt(self, text, attachments=None):
         self._turn = None
         self._file_changes.clear()
         self._deltas.clear()
         self._completed_messages.clear()
+        images = list(image_paths(self.root, attachments))
         if self.protocol == "turn":
-            return self._exec(text)
+            return self._exec(text, images)
         token = self._prompt_token = object()
-        params = {"threadId": self._thread, "input": [{"type": "text", "text": text, "text_elements": []}]}
+        inputs = [{"type": "text", "text": text, "text_elements": []}]
+        inputs.extend({"type": "localImage", "path": str(path)} for path, _ in images)
+        params = {"threadId": self._thread, "input": inputs}
         return self._request("turn/start", params, lambda result, error: self._turn_started(token, result, error))
 
-    def _exec(self, text):
+    def _exec(self, text, images):
         argv = [self.command, *self._model_config()]
         full = self.permission == "full"
         if not full:
@@ -133,6 +137,7 @@ class CodexSession(RpcSession):
             argv += ["-s", "workspace-write"]
         if not self._exec_thread:
             argv += ["-C", self.root]
+        argv.extend(f"--image={path}" for path, _ in images)
         return self._turn_process([*argv, "-"], text)
 
     def _turn_started(self, token, result, error):

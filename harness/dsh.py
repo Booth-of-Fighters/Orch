@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from ._rpc import RpcSession
+from .attachments import encoded_images
 from .base import error_text
 
 _TOOL_NAMES = {
@@ -71,14 +72,31 @@ class DshSession(RpcSession):
     def _prepare_turn(self):
         self._session_id = self._session_ids.get("dsh-headless") if self._resume else None
 
-    def _send_prompt(self, text):
+    def _send_prompt(self, text, attachments=None):
         self._emitted_text = False
         if self.protocol == "turn":
             return self._headless(text)
         token = self._prompt_token = object()
-        return self._request("session/prompt", {"sessionId": self._session_id,
-                                                "contentBlocks": [{"type": "text", "text": text}]},
-                             lambda result, error: self._prompt_received(token, error))
+        plain = [{"type": "text", "text": text}]
+        images = [{"type": "image", "data": data, "mimeType": mime}
+                  for mime, data in encoded_images(self.root, attachments)]
+
+        def request(blocks, callback):
+            return self._request("session/prompt", {"sessionId": self._session_id, "contentBlocks": blocks},
+                                 callback)
+
+        def received(result, error):
+            if token is not self._prompt_token:
+                return
+            # These errors reject the image before enqueue, so a path-only retry is safe.
+            rejected = isinstance(error, dict) and (
+                error.get("code") == -32602 or "SDK image prompt requires an attachment store" in error_text(error))
+            if images and rejected and not self._interrupted:
+                if request(plain, lambda _, err: self._prompt_received(token, err)):
+                    return
+            self._prompt_received(token, error)
+
+        return request([*plain, *images], received)
 
     def _prompt_received(self, token, error):
         if token is not self._prompt_token:

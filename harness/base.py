@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import procs
+from .attachments import size_label
 
 SHELL_TOOLS = {"Bash", "shell", "exec_command", "run_shell_command", "local_shell"}
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "write_file", "replace", "edit_file"}
@@ -284,56 +285,71 @@ class Session:
         self._drain()
         self._sync_state()
 
-    def send(self, text: str, mode: str = "send") -> bool:
+    def send(self, text: str, mode: str = "send", attachments=None) -> bool:
         text = text.strip() if isinstance(text, str) else ""
-        if not text or mode not in ("send", "queue", "interrupt"):
+        if not (text or attachments) or mode not in ("send", "queue", "interrupt"):
             return False
+        attachments = [{key: item[key] for key in ("path", "name", "mime", "size", "kind")}
+                       for item in attachments or ()]
         with self._lock:
             if self._stopping or self._state in ("exited", "sleeping"):
                 return False
             if self._ready and not self._busy and not self._pending:
-                return self._send(text)
+                return self._send(text, attachments)
             if mode == "interrupt":
                 if (self._busy or self._pending) and not self.interrupt():
                     return False
-                self._queue.appendleft((text, True))
+                self._queue.appendleft((text, True, attachments))
             else:
-                self._queue.append((text, False))
+                self._queue.append((text, False, attachments))
             if mode == "queue":
-                self._emit({"type": "queued", "text": text})
+                self._emit({"type": "queued", "text": text,
+                            **({"attachments": attachments} if attachments else {})})
             return True
 
-    def _send(self, text):
+    def _send(self, text, attachments):
+        prompt = text
+        if attachments:
+            lines = ["附件（已保存在项目里，可以直接读取）："]
+            lines.extend(f"- {item['path']}（{item['name']}，{size_label(item['size'])}）"
+                         for item in attachments)
+            prompt = "\n\n".join(filter(None, (text, "\n".join(lines))))
         self._busy = True
         self._tools.clear()
         self._reviewed_tools.clear()
         self._one_shot_result = None
-        if not self._send_prompt(text):
+        sent = self._send_prompt(prompt, attachments) if attachments else self._send_prompt(prompt)
+        if not sent:
             self._busy = False
             self._sync_state()
             return False
         self.last_activity_at = time.time()
-        self._emit({"type": "user", "text": text})
+        self._emit({"type": "user", "text": text,
+                    **({"attachments": attachments} if attachments else {})})
         self._sync_state()
         return True
 
     def _drain(self):
         while self._ready and not (self._busy or self._pending or self._stopping) and self._queue:
-            if not self._send(self._next_queued()):
+            if not self._send(*self._next_queued()):
                 self._emit({"type": "error", "text": "排队消息发送失败"})
 
     def _next_queued(self):
         """取出下一轮要发的内容。「打断并发送」的那条单独发；
         普通排队的几条合成一条，免得每条补充都单独占一轮、送到时已经过时。"""
-        text, urgent = self._queue.popleft()
+        text, urgent, attachments = self._queue.popleft()
         if urgent:
-            return text
+            return text, attachments
         texts = [text]
+        merged = attachments.copy()
         while self._queue and not self._queue[0][1]:
-            texts.append(self._queue.popleft()[0])
-        return merge_queued(texts)
+            next_text, _, next_attachments = self._queue.popleft()
+            texts.append(next_text)
+            merged.extend(next_attachments)
+        texts = [text for text in texts if text]
+        return merge_queued(texts) if texts else "", merged
 
-    def _send_prompt(self, text):
+    def _send_prompt(self, text, attachments=None):
         raise NotImplementedError
 
     def interrupt(self) -> bool:

@@ -21,6 +21,9 @@
   const shellTool = /^(?:bash|shell|exec_command|run_shell_command|local_shell)$/i;
   const editTool = /^(?:edit|write|multiedit|notebookedit|apply_patch|write_file|replace|edit_file)$/i;
   const turnHint = "这个 CLI 现在按单轮运行，不逐条弹确认；按它自己的沙箱规则执行，可以随时停止。";
+  const maxAttachments = 8, maxAttachmentBytes = 20 * 1024 * 1024;
+  const tooManyAttachments = "一次最多 8 个附件";
+  const oversizedAttachment = "单个文件不能超过 20 MB";
   const sessions = new Map();
   const gridToggle = $("harness-grid-toggle");
   let projectId = "", commanderId = "claude", selection = "", boardSelection = "";
@@ -52,6 +55,7 @@
       agent, project:projectId, state:"sleeping", permission:"ask", protocol:"stream", seq:0,
       model:null, selected:null, defaultModel:null, modelVersion:0,
       entries:[], views:new Map(), pending:new Map(), tools:new Map(), draft:"", stream:null, read:null,
+      attachments:[], uploadQueue:[], uploading:false,
       inbox:[], statusVersion:0, permissionVersion:0, revision:0, doneUntil:0
     });
     return sessions.get(agent);
@@ -67,7 +71,7 @@
 
   async function call(method, params) {
     const result = await host.call(method, params);
-    if (result === false || result?.ok === false) throw new Error(result?.message || "操作未完成，请重试");
+    if (result === false || result?.ok === false) throw new Error(result?.message || result?.error || "操作未完成，请重试");
     return result;
   }
 
@@ -132,8 +136,9 @@
     view.input.title = full;
     view.send.textContent = running ? "排进下一条" : "发送";
     view.send.title = running ? "等本轮回应完再发（Enter）" : "发送（Enter）";
-    view.send.disabled = !text || !!(s.sending || target.sending || target.changingModel);
-    view.interrupt.hidden = !running || !text;
+    const hasMessage = !!(text || s.attachments.length);
+    view.send.disabled = !hasMessage || !!(s.uploading || s.sending || target.sending || target.changingModel);
+    view.interrupt.hidden = !running || !hasMessage;
     view.interrupt.disabled = view.send.disabled;
     view.stop.hidden = !busy(s);
     view.stop.disabled = !!s.stopping;
@@ -244,7 +249,10 @@
       view.stop.title = "中止本轮回应，会话保留";
       const actions = el("div", "harness-actions");
       actions.append(view.stop, view.interrupt, view.send);
-      view.form.append(view.input, view.permission, actions);
+      mountAttachments(view);
+      const inputRow = el("div", "harness-input-row");
+      inputRow.append(view.attach, view.input);
+      view.form.append(inputRow, view.permission, actions);
       view.form.onsubmit = event => { event.preventDefault(); send(s); };
       panel.append(view.log, view.form);
     }
@@ -257,12 +265,186 @@
     tools.append(view.zoom);
     s.views.set(compact ? "board" : "main", view);
     if (desktop) {
+      paintAttachments(s);
       const fragment = document.createDocumentFragment();
       for (const entry of s.entries) fragment.append(makeEntry(view, entry));
       view.log.append(fragment);
     }
     paint(view);
     return view;
+  }
+
+  function attachmentIcon(path) {
+    const svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const shape = document.createElementNS(SVGNS, "path");
+    shape.setAttribute("d", path);
+    svg.append(shape);
+    return svg;
+  }
+
+  function mountAttachments(view) {
+    const {s, panel, form, input} = view;
+    const picker = el("input");
+    picker.type = "file";
+    picker.multiple = true;
+    picker.hidden = true;
+    picker.onchange = () => {
+      addAttachments(s, Array.from(picker.files));
+      picker.value = "";
+    };
+    view.attach = button("", () => picker.click(), "harness-attach");
+    view.attach.setAttribute("aria-label", "添加图片或文件");
+    view.attach.title = "添加图片或文件";
+    view.attach.append(attachmentIcon("M9 13.5l6-6a2 2 0 0 1 3 3l-8 8a4 4 0 0 1-6-6l9-9"));
+    view.attachments = el("div", "harness-attachments harness-attachment-draft");
+    view.uploadStatus = el("span", "harness-upload-status", "正在添加附件…");
+    view.uploadStatus.setAttribute("role", "status");
+    form.append(picker, view.attachments);
+    input.onpaste = event => {
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+      const files = clipboard.files.length ? Array.from(clipboard.files) :
+        Array.from(clipboard.items, item => item.getAsFile());
+      const images = files.filter(file => file?.type.startsWith("image/"));
+      if (!images.length) return;
+      event.preventDefault();
+      addAttachments(s, images);
+    };
+
+    const hint = el("div", "harness-drop-hint", "松开即可添加");
+    hint.setAttribute("aria-hidden", "true");
+    hint.hidden = true;
+    panel.append(hint);
+    let depth = 0;
+    const hasFiles = event => Array.from(event.dataTransfer?.types || []).includes("Files");
+    panel.ondragenter = event => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      if (writable(s)) {
+        depth += 1;
+        hint.hidden = false;
+      }
+    };
+    panel.ondragover = event => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = writable(s) ? "copy" : "none";
+    };
+    panel.ondragleave = () => {
+      depth = Math.max(0, depth - 1);
+      if (!depth) hint.hidden = true;
+    };
+    panel.ondrop = event => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      depth = 0;
+      hint.hidden = true;
+      addAttachments(s, Array.from(event.dataTransfer.files));
+    };
+  }
+
+  function readAttachment(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+      reader.onerror = () => reject(new Error("无法读取附件，请重新选择"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addAttachments(s, files) {
+    if (!writable(s)) return;
+    const available = maxAttachments - s.attachments.length - s.uploadQueue.length;
+    const accepted = [];
+    let oversized = false, exceeded = false;
+    for (const file of files) {
+      if (file.size > maxAttachmentBytes) oversized = true;
+      else if (accepted.length >= available) exceeded = true;
+      else accepted.push(file);
+    }
+    if (oversized || exceeded) {
+      showToast([oversized && oversizedAttachment, exceeded && tooManyAttachments].filter(Boolean).join(" · "));
+    }
+    if (!accepted.length) return;
+    s.uploadQueue.push(...accepted);
+    if (s.uploading) return;
+    s.uploading = true;
+    paintAttachments(s);
+    paintSession(s);
+    while (current(s) && s.uploadQueue.length) {
+      const file = s.uploadQueue[0];
+      try {
+        const data = await readAttachment(file);
+        if (!current(s)) return;
+        const {attachment} = await rpc(s, "harness.upload", {name:file.name, mime:file.type, data});
+        if (!current(s)) return;
+        s.attachments.push(attachment);
+      } catch (error) {
+        if (current(s)) report(error);
+      }
+      s.uploadQueue.shift();
+      paintAttachments(s);
+    }
+    s.uploading = false;
+    paintAttachments(s);
+    paintSession(s);
+  }
+
+  function attachmentSize(size) {
+    if (size < 1024) return size + " B";
+    if (size < 1024 * 1024) return (size / 1024).toFixed(1) + " KB";
+    return (size / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function attachmentTile(s, attachment, draft) {
+    const tile = el("div", "harness-attachment");
+    const label = attachment.name + " · " + attachmentSize(attachment.size);
+    tile.title = label;
+    if (attachment.kind === "image") {
+      const name = attachment.path.split(/[\\/]/).pop();
+      const params = new URLSearchParams({project:s.project, name});
+      const url = "/api/harness/upload?" + params;
+      const img = el("img");
+      img.src = url;
+      img.alt = attachment.name;
+      if (draft) tile.append(img);
+      else {
+        const link = el("a", "harness-attachment-link");
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.append(img);
+        tile.append(link);
+      }
+    } else {
+      tile.append(el("span", "harness-attachment-name", attachment.name));
+      tile.append(el("span", "harness-attachment-size", "· " + attachmentSize(attachment.size)));
+    }
+    return tile;
+  }
+
+  function paintAttachments(s) {
+    for (const view of s.views.values()) {
+      const tiles = s.attachments.map((attachment, index) => {
+        const tile = attachmentTile(s, attachment, true);
+        const remove = button("", () => {
+          s.attachments.splice(index, 1);
+          paintAttachments(s);
+          paintSession(s);
+          const controls = view.attachments.querySelectorAll(".harness-attachment-remove");
+          (controls[Math.min(index, controls.length - 1)] || view.attach).focus({preventScroll:true});
+        }, "harness-attachment-remove");
+        remove.setAttribute("aria-label", "移除 " + attachment.name);
+        remove.append(attachmentIcon("M6 6l12 12M18 6L6 18"));
+        tile.append(remove);
+        return tile;
+      });
+      view.uploadStatus.hidden = !s.uploadQueue.length;
+      view.attachments.replaceChildren(...tiles, view.uploadStatus);
+      view.attachments.hidden = !(tiles.length || s.uploadQueue.length);
+    }
   }
 
   function getView(agent, compact = false) {
@@ -404,21 +586,24 @@
 
   async function send(source, interrupt = false) {
     const {target, text} = route(source);
-    if (!text || source.sending || target.sending || target.changingModel) return;
+    if (!(text || source.attachments.length) || source.uploading || source.sending || target.sending || target.changingModel) return;
     if (!writable(target)) return report(new Error("此项目未配置这个成员的对话。"));
     const draft = source.draft;
+    const attachments = source.attachments.slice();
     const mode = interrupt ? "interrupt" : busy(target) ? "queue" : "send";
     const version = target.statusVersion;
     source.sending = target.sending = true;
     paintSession(source);
     paintSession(target);
     try {
-      await rpc(target, "harness.send", {text, mode});
+      await rpc(target, "harness.send", attachments.length ? {text, mode, attachments} : {text, mode});
       if (!current(target)) return;
       if (source.draft === draft) {
         source.draft = "";
         for (const view of source.views.values()) view.input.value = "";
       }
+      source.attachments = source.attachments.filter(item => !attachments.includes(item));
+      paintAttachments(source);
       if (target.statusVersion === version && mode !== "queue") target.state = "responding";
       if (source !== target) showToast("已发送给 " + member(target.agent).label);
     } catch (error) {
@@ -548,8 +733,15 @@
     const below = rect.bottom + gap;
     const above = rect.top - gap - popup.offsetHeight;
     const top = below + popup.offsetHeight <= innerHeight - margin || above < margin ? below : above;
-    popup.style.top = Math.max(margin, Math.min(top, innerHeight - popup.offsetHeight - margin)) + "px";
-    popup.style.left = Math.max(margin, Math.min(rect.left, innerWidth - popup.offsetWidth - margin)) + "px";
+    const left = Math.max(margin, Math.min(rect.left, innerWidth - popup.offsetWidth - margin));
+    // 桌面版右上角有窗口按钮（外壳注入 --wco-right / --wco-height）。弹层横向伸进那一块时，
+    // 顶边要落在按钮区下面，不然窗口矮的时候弹层顶部会被最小化 / 关闭按钮盖住。
+    const root = getComputedStyle(document.documentElement);
+    const wcoRight = parseFloat(root.getPropertyValue("--wco-right")) || 0;
+    const wcoHeight = parseFloat(root.getPropertyValue("--wco-height")) || 0;
+    const minTop = wcoRight && left + popup.offsetWidth > innerWidth - wcoRight ? Math.max(margin, wcoHeight + gap) : margin;
+    popup.style.top = Math.max(minTop, Math.min(top, innerHeight - popup.offsetHeight - margin)) + "px";
+    popup.style.left = left + "px";
   }
 
   function modelNameError(model) {
@@ -1106,7 +1298,13 @@
         node = toolRow(entry);
         break;
       case "user":
-        node = el("div", "harness-message harness-user", entry.text);
+        node = el("div", "harness-message harness-user");
+        if (entry.text) node.append(el("div", "", entry.text));
+        if (entry.attachments?.length) {
+          const attachments = el("div", "harness-attachments harness-attachment-sent");
+          for (const attachment of entry.attachments) attachments.append(attachmentTile(s, attachment, false));
+          node.append(attachments);
+        }
         break;
       case "reply":
       case "stream": {
@@ -1271,7 +1469,7 @@
         s.modelFailure = null;
         endStream(s, true);
         s.read = null;
-        append(s, {kind:"user", text:event.text || ""});
+        append(s, {kind:"user", text:event.text || "", attachments:event.attachments});
         activity(s, "responding");
         break;
       case "delta":
@@ -1324,7 +1522,8 @@
           + (event.summary || event.tool || "")});
         break;
       case "queued":
-        append(s, {kind:"note", text:"已排队 · " + (event.text || "")});
+        append(s, {kind:"note", text:["已排队", event.text,
+          event.attachments?.length ? `${event.attachments.length} 个附件` : ""].filter(Boolean).join(" · ")});
         break;
       case "result":
         endStream(s, true);

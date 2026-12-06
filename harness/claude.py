@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import uuid
 
+from .attachments import encoded_images
 from .base import Session
 
 PROXY_HINT = ("Claude Code 只认 http:// 或 https:// 开头的代理地址，不支持 SOCKS。"
@@ -102,9 +103,12 @@ class ClaudeSession(Session):
                             "request": {"subtype": subtype, **fields}})
         return request_id if sent else None
 
-    def _send_prompt(self, text):
+    def _send_prompt(self, text, attachments=None):
         self._draft = False
-        return self._write({"type": "user", "message": {"role": "user", "content": text},
+        images = [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+                  for mime, data in encoded_images(self.root, attachments)]
+        content = [{"type": "text", "text": text}, *images] if images else text
+        return self._write({"type": "user", "message": {"role": "user", "content": content},
                             "parent_tool_use_id": None, "session_id": "default"})
 
     def _interrupt(self):

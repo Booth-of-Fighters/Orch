@@ -23,7 +23,8 @@ contextBridge.exposeInMainWorld("orchHost", {
   setPinned: pinned => invoke("setPinned", pinned),
   copyText: value => invoke("copyText", value),
   openTerminal: (project, agent) => invoke("openTerminal", project, agent),
-  platform: process.platform
+  platform: process.platform,
+  version: (process.argv.find(arg => arg.startsWith("--orch-shell-version=")) || "").split("=")[1] || ""
 });
 
 // The dashboard already exposes these preferences as root attributes.

@@ -69,7 +69,7 @@
 }
 
 .harness-main, .harness-session, .harness-board { display:flex; flex-direction:column; min-width:0; min-height:0 }
-.harness-session { container:harness-session / inline-size }
+.harness-session { position:relative; container:harness-session / inline-size }
 .harness-main, .harness-session, .harness-board, .harness-board-grid { flex:1 1 auto }
 .harness-head {
   display:flex;
@@ -283,20 +283,100 @@ p.harness-note { margin:0 }
 }
 .harness-compose textarea::placeholder, .harness-confirm input::placeholder { color:var(--muted) }
 .harness-compose {
-  display:flex;
-  align-items:flex-end;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto auto;
+  align-items:end;
   flex:none;
   gap:var(--space-2);
   padding:var(--space-2) var(--space-3);
   border-top:1px solid var(--line);
 }
 .harness-compose[data-permission="full"] { border-top:1px solid var(--warn) }
+.harness-input-row { display:flex; align-items:flex-end; gap:var(--space-1); min-width:0 }
 .harness-compose textarea { flex:1 1 0; min-height:32px; max-height:96px; resize:vertical }
-.harness-compose .harness-actions { flex:none; justify-content:flex-end }
+.harness-compose .harness-actions { justify-content:flex-end }
 @container harness-session (width < 460px) {
-  .harness-compose { flex-wrap:wrap; gap:var(--space-1) var(--space-2) }
-  .harness-compose textarea { flex-basis:100%; width:100% }
-  .harness-compose .harness-actions { flex:1 1 0; margin-inline-start:auto }
+  .harness-compose { grid-template-columns:auto minmax(0,1fr); gap:var(--space-1) var(--space-2) }
+  .harness-input-row { grid-column:1 / -1 }
+  .harness-compose .harness-actions { margin-inline-start:auto }
+}
+.harness-compose :is(.harness-attach,.harness-attachment-remove) {
+  display:grid;
+  place-items:center;
+  flex:none;
+  padding:0;
+  background:transparent;
+  color:var(--muted);
+  border:1px solid var(--line-interactive);
+  border-radius:var(--radius-sm);
+}
+.harness-compose .harness-attach { width:32px; height:32px }
+.harness-compose .harness-attachment-remove { width:24px; height:24px }
+.harness-compose :is(.harness-attach,.harness-attachment-remove):hover {
+  background:var(--card-hover);
+  color:var(--text);
+}
+:is(.harness-attach,.harness-attachment-remove) svg {
+  width:16px;
+  height:16px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.75;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+:is(.harness-attach,.harness-attachment-remove,.harness-attachment-link):focus-visible {
+  outline:2px solid var(--accent);
+  outline-offset:2px;
+}
+.harness-attachments { display:flex; align-items:center; gap:var(--space-2); min-width:0 }
+.harness-attachment-draft {
+  grid-column:1 / -1;
+  overflow-x:auto;
+  padding:var(--space-1);
+}
+.harness-attachment {
+  display:flex;
+  align-items:center;
+  gap:var(--space-1);
+  min-width:0;
+  max-width:100%;
+  padding:var(--space-1);
+  border:1px solid var(--line);
+  border-radius:var(--radius-sm);
+  background:var(--panel);
+  font-size:12px;
+  line-height:1.2;
+}
+.harness-attachment-draft .harness-attachment { flex:none; max-width:min(220px,100%) }
+.harness-attachment img { display:block; border-radius:var(--radius-sm) }
+.harness-attachment-draft img { width:40px; height:40px; object-fit:contain; background:var(--card) }
+.harness-attachment-name {
+  padding-inline-start:var(--space-1);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.harness-attachment-size,.harness-upload-status { color:var(--muted); white-space:nowrap }
+.harness-attachment-size { padding-inline-end:var(--space-1); font-variant-numeric:tabular-nums }
+.harness-upload-status { font-size:12px }
+.harness-attachment-sent { flex-wrap:wrap }
+.harness-user > div + .harness-attachment-sent { margin-top:var(--space-2) }
+.harness-attachment-link { display:block; max-width:100%; border-radius:var(--radius-sm) }
+.harness-attachment-sent img { width:160px; max-width:100%; height:112px; object-fit:contain }
+.harness-drop-hint {
+  position:absolute;
+  z-index:2;
+  inset:var(--space-2);
+  display:grid;
+  place-items:center;
+  border:2px dashed var(--accent);
+  border-radius:var(--radius-md);
+  background:var(--panel-work);
+  color:var(--text);
+  font-size:16px;
+  font-weight:500;
+  pointer-events:none;
 }
 :is(.harness,.harness-board) button:disabled { opacity:.55; cursor:default }
 :is(.harness,.harness-board) button:not(:disabled):active { opacity:.75 }

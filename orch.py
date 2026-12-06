@@ -3477,11 +3477,13 @@ def make_handler(state_or_ctx):
         def log_message(self, *args):
             pass
 
-        def _send(self, code: int, body: bytes, ctype: str, *, cache="no-store"):
+        def _send(self, code: int, body: bytes, ctype: str, *, cache="no-store", headers=()):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", cache)
             self.send_header("Content-Length", str(len(body)))
+            for key, value in headers:
+                self.send_header(key, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -3552,6 +3554,28 @@ def make_handler(state_or_ctx):
                                "active_project": _project_info(ctx) if ctx else None,
                                "web_clients": state.web_clients(), "window": {"pinned": pinned}})
 
+        def _harness_upload(self, query):
+            from harness.attachments import MAX_SIZE, image_mime, upload_path
+
+            if not query.get("project", [""])[0]:
+                return self._send(404, b"not found", "text/plain")
+            ctx = self._ctx(query)
+            if ctx is None:
+                return
+            try:
+                file = upload_path(ctx.root, query.get("name", [""])[0])
+                with file.open("rb") as source:
+                    body = source.read(MAX_SIZE + 1)
+                if len(body) > MAX_SIZE:
+                    raise ValueError
+            except (OSError, RuntimeError, ValueError):
+                return self._send(404, b"not found", "text/plain")
+            headers = [("X-Content-Type-Options", "nosniff")]
+            mime = image_mime(body)
+            if mime is None:
+                headers.append(("Content-Disposition", "attachment"))
+            return self._send(200, body, mime or "application/octet-stream", headers=headers)
+
         def _projects(self):
             with state._lock:
                 ctx = state.ctx
@@ -3590,6 +3614,8 @@ def make_handler(state_or_ctx):
                 return self._event_stream()
             if u.path == "/api/runtime":
                 return self._runtime()
+            if u.path == "/api/harness/upload":
+                return self._harness_upload(parse_qs(u.query, keep_blank_values=True))
             if u.path == "/api/projects":
                 return self._projects()
             if u.path == "/api/settings":
@@ -4088,7 +4114,7 @@ def _remove_runtime(path: Path, token: str) -> None:
         runtime_log(f"清理运行时发现文件失败：{exc}")
 
 
-_HARNESS_METHODS = ("list", "start", "send", "decide", "interrupt", "stop", "set_permission",
+_HARNESS_METHODS = ("list", "start", "send", "upload", "decide", "interrupt", "stop", "set_permission",
                     "events", "to_task", "models", "set_model", "set_default_model")
 _HARNESS_UNAVAILABLE = "会话驱动暂不可用"
 _BAD_RUNTIME_PARAMS = "bad_params:"
@@ -4129,10 +4155,11 @@ class _PoolSession:
         override, self.resume_override = self.resume_override, None
         self.session.start(resume if override is None else override)
 
-    def send(self, text, mode="send"):
+    def send(self, text, mode="send", attachments=None):
         if text is _START_ONLY:
             return True
-        return self.session.send(text, mode)
+        options = {"attachments": attachments} if attachments else {}
+        return self.session.send(text, mode, **options)
 
 
 class _RuntimeHarness:
@@ -4185,7 +4212,7 @@ class _RuntimeHarness:
     def _track(self, project, agent):
         if not isinstance(agent, str) or not agent:
             raise ValueError(_BAD_RUNTIME_PARAMS + "请提供成员名称")
-        _, agents = self._project(project)
+        ctx, agents = self._project(project)
         if agent not in agents:
             raise ValueError("找不到会话成员")
         self._keys.add((project, agent))
@@ -4195,6 +4222,7 @@ class _RuntimeHarness:
             if self.pool.permission(project, agent) != saved:
                 self.pool.set_permission(project, agent, saved)
         self._stage_model(project, agent, _command_name(agents[agent].get("cmd")))
+        return ctx
 
     def _stage_model(self, project, agent, cli):
         app = self.state.app
@@ -4362,12 +4390,24 @@ class _RuntimeHarness:
                         self._resume_request = None
             return {"state": self.pool.session(project, agent).state()}
 
-    def send(self, project, agent, text, mode):
+    def upload(self, project, agent, name, mime, data):
+        from harness.attachments import store_upload
+
+        ctx, agents = self._project(project)
+        if not isinstance(agent, str) or agent not in agents:
+            return {"ok": False, "error": "找不到会话成员"}
+        return store_upload(ctx.root, name, mime, data)
+
+    def send(self, project, agent, text, mode, attachments=None):
+        from harness.attachments import validate_uploads
+
         if not isinstance(text, str) or mode not in ("send", "queue", "interrupt"):
             raise ValueError(_BAD_RUNTIME_PARAMS + "消息或发送模式无效")
         with self._lock:
-            self._track(project, agent)
-            return {"ok": self.pool.send(project, agent, text, mode=mode)}
+            ctx = self._track(project, agent)
+            verified = validate_uploads(ctx.root, attachments)
+            options = {"attachments": verified} if verified else {}
+            return {"ok": self.pool.send(project, agent, text, mode=mode, **options)}
 
     def decide(self, project, agent, request_id, decision, message="", answers=None):
         if decision not in ("deny", "allow_once", "allow_session"):

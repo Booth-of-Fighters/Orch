@@ -17,7 +17,28 @@ button[hidden]{display:none}
 .num,.clock,.count b,.card-time,.ev-time,.chip,.focus-d,.d-sub,.stat-label,.buoy text{font-variant-numeric:tabular-nums}
 
 /* ── 顶栏 ───────────────────────────────────── */
-.topbar{flex:0 0 var(--topbar-h);min-height:var(--topbar-h);display:flex;align-items:center;gap:var(--space-3);padding:0 var(--space-4);border-bottom:1px solid var(--glass-line);position:relative;z-index:10}
+.topbar.glass{
+  --topbar-padding:var(--space-4);
+  --topbar-native-right:clamp(
+    var(--wco-right,0px),
+    calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw)),
+    var(--wco-right-limit,100vw)
+  );
+  flex:none;min-height:var(--topbar-h);display:flex;align-items:center;container:topbar / inline-size;
+  padding-inline-start:var(--topbar-padding);
+  padding-inline-end:max(var(--topbar-padding),calc(var(--topbar-native-right) + var(--space-2)));
+  border-bottom:1px solid var(--glass-line);position:relative;z-index:10
+}
+.topbar-content,.topbar-main,.topbar-actions{
+  display:flex;align-items:center;gap:var(--topbar-gap);min-width:0;white-space:nowrap
+}
+.topbar-content{--topbar-gap:var(--space-3);width:100%}
+.topbar-main{flex:1 1 auto}
+.topbar-actions,.topbar-main > :not(.proj,.grow){flex:none}
+.topbar .grow{min-width:0}
+.topbar .proj{min-width:32px;min-height:32px}
+.topbar .logo,.topbar .count b{font-weight:400;font-variation-settings:normal}
+.topbar .commander-icon{display:none;width:16px;height:16px}
 .logo,.count b,.welcome-mark{font-family:var(--font-condensed);font-size:24px;font-weight:350;font-variation-settings:"wdth" 82,"wght" 350;line-height:1;letter-spacing:-.01em}
 .logo{display:inline-flex;align-items:center;gap:var(--space-2)}
 .logo img{flex:none}

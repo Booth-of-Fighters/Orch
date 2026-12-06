@@ -21,14 +21,27 @@ if (!app.isPackaged && process.env.ORCH_USER_DATA) {
 }
 
 const TITLEBAR_HEIGHT = 40;
+// Electron's Windows overlay uses three 45-DIP caption buttons and two 1-DIP gaps.
+const WINDOWS_CAPTION_WIDTH = 3 * 45 + 2;
+const windowsOverlay = process.platform === "win32";
 const palettes = {
   twilight: { background: "#161630", foreground: "#E8E6F4" },
   lumen: { background: "#F9F8FD", foreground: "#231E3A" }
 };
 const acrylicSupported = process.platform === "win32" && Number(os.release().split(".")[2]) >= 22621;
 const layoutCSS = `
-  html body .topbar {
-    padding-right: max(16px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px));
+  html {
+    --wco-right: ${windowsOverlay ? WINDOWS_CAPTION_WIDTH : 0}px;
+    --wco-right-limit: ${windowsOverlay ? "calc(var(--wco-right) + var(--space-2))" : "100vw"};
+    --wco-height: ${windowsOverlay ? TITLEBAR_HEIGHT : 0}px;
+    --wco-inset-top: max(var(--wco-height), env(titlebar-area-height, 0px));
+  }
+  html .drawer { top: var(--wco-inset-top); }
+  html .dialog-layer { padding-top: max(var(--space-6), var(--wco-inset-top)); }
+  html .dialog-layer .dialog-card { max-height: 100%; overflow: auto; }
+  html dialog:is(.shatter-dialog, #history-dialog, #settings-dialog) {
+    inset-block-start: var(--wco-inset-top);
+    max-height: calc(100% - var(--wco-inset-top) - 2 * var(--space-4));
   }
   html body .topbar .grow, html body .topbar .logo { app-region: drag; }
   html body .topbar button, html body .topbar a, html body .topbar input, html body .topbar select { app-region: no-drag; }
@@ -91,6 +104,12 @@ function overlay(theme, vram) {
     symbolColor: foreground,
     height: TITLEBAR_HEIGHT
   };
+}
+
+function overlayInsets(window, contents) {
+  const { scaleFactor } = screen.getDisplayMatching(window.getBounds());
+  const cssPixels = dips => Math.ceil(dips * scaleFactor) / scaleFactor / contents.getZoomFactor();
+  return [cssPixels(WINDOWS_CAPTION_WIDTH), cssPixels(TITLEBAR_HEIGHT)];
 }
 
 function applyAppearance() {
@@ -438,11 +457,29 @@ async function createWindow() {
       nodeIntegration: false,
       spellcheck: false,
       backgroundThrottling: true,
-      preload: path.join(__dirname, "preload.cjs")
+      preload: path.join(__dirname, "preload.cjs"),
+      // 设置页底部显示外壳版本，并和运行时版本对照（规范 0.7.2 §3）。
+      additionalArguments: [`--orch-shell-version=${app.getVersion()}`]
     }
   });
   restoreMaximized = saved?.maximized === true;
+  const window = win;
   const contents = win.webContents;
+  let lastInsets;
+  function updateOverlayInsets() {
+    if (!windowsOverlay || smoke || contents.isDestroyed() || !dashboardUrl(contents.getURL())) return;
+    const [right, height] = overlayInsets(window, contents);
+    const insets = `${right}/${height}`;
+    if (insets === lastInsets) return;
+    lastInsets = insets;
+    contents.executeJavaScript(`{
+      const style = document.documentElement.style;
+      style.setProperty("--wco-right", "${right}px");
+      style.setProperty("--wco-height", "${height}px");
+    }`).catch(() => {
+      if (lastInsets === insets) lastInsets = undefined;
+    });
+  }
   contents.session.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
   contents.session.setPermissionCheckHandler(() => false);
   contents.session.webRequest.onCompleted({ urls: ["http://127.0.0.1/*"] }, details => {
@@ -468,6 +505,8 @@ async function createWindow() {
   contents.on("dom-ready", () => {
     if (!smoke && dashboardUrl(contents.getURL())) {
       contents.insertCSS(layoutCSS).catch(error => console.error(error.message));
+      lastInsets = undefined;
+      updateOverlayInsets();
     }
   });
   contents.on("render-process-gone", (_event, details) => {
@@ -495,6 +534,14 @@ async function createWindow() {
   });
   for (const event of ["show", "hide", "restore", "minimize"]) win.on(event, updateVisibility);
   for (const event of ["move", "resize", "maximize", "unmaximize"]) win.on(event, queueSave);
+  if (windowsOverlay) {
+    for (const event of ["move", "resize", "maximize", "unmaximize", "restore"]) {
+      window.on(event, updateOverlayInsets);
+    }
+    contents.on("zoom-changed", updateOverlayInsets);
+    screen.on("display-metrics-changed", updateOverlayInsets);
+    window.once("closed", () => screen.off("display-metrics-changed", updateOverlayInsets));
+  }
 }
 
 async function localFile(target) {

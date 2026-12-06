@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ._rpc import CLIENT, RpcSession
+from .attachments import encoded_images
 from .base import Session, error_text
 
 
@@ -25,6 +26,7 @@ class AgySession(RpcSession):
     def _reset_stream(self):
         self._session_id = None
         self._draft = []
+        self._prompt_images = False
 
     def _initialize(self):
         self._handshake("initialize", {"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": CLIENT},
@@ -36,6 +38,7 @@ class AgySession(RpcSession):
             return
         previous = self._session_ids.get("agy") if self._resume else None
         capabilities = result.get("agentCapabilities") or {}
+        self._prompt_images = (capabilities.get("promptCapabilities") or {}).get("image") is True
         if previous and not capabilities.get("loadSession", capabilities.get("load_session", True)):
             self._emit({"type": "note", "text": "Antigravity 上次对话无法恢复，已开启新会话。"})
             previous = None
@@ -122,7 +125,7 @@ class AgySession(RpcSession):
         self._session_id = self._session_ids.get("agy") if self._resume else None
         self._turn_needs_launch = True
 
-    def _send_prompt(self, text):
+    def _send_prompt(self, text, attachments=None):
         self._draft.clear()
         if self.protocol == "turn":
             if self._turn_needs_launch:
@@ -139,8 +142,12 @@ class AgySession(RpcSession):
                     return False
                 self._turn_needs_launch = False
             return self._write({"event": "user", "message": {"content": text}})
+        prompt = [{"type": "text", "text": text}]
+        if self._prompt_images:
+            prompt.extend({"type": "image", "mimeType": mime, "data": data}
+                          for mime, data in encoded_images(self.root, attachments))
         return self._request("session/prompt", {"sessionId": self._session_id,
-                                                "prompt": [{"type": "text", "text": text}]}, self._prompt_done)
+                                                "prompt": prompt}, self._prompt_done)
 
     def _flush_draft(self):
         if self._draft:

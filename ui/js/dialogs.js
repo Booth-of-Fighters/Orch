@@ -33,6 +33,16 @@ function applyRuntime() {
   }
   $("pin-btn").hidden = !desktopUI;
   setPin(!!(runtime.window && runtime.window.pinned));
+  // 设置页底部的版本号：外壳和运行时不是同一次安装的就直说。
+  const version = $("settings-version");
+  if (version) {
+    const shell = (window.orchHost && window.orchHost.version) || "";
+    const core = runtime.version || "";
+    const mismatch = shell && core && shell !== core;
+    version.textContent = mismatch ? "外壳 " + shell + " · 运行时 " + core + "，版本不一致，请重新安装"
+                                   : "Orch " + (core || shell);
+    version.classList.toggle("warn", !!mismatch);
+  }
   $("welcome-pick").hidden = !desktopUI;
   syncWelcomeCopy();
   $("first-run-reveal").hidden = $("first-run-config").hidden = !desktopUI;

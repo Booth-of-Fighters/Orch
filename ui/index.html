@@ -25,28 +25,36 @@
 </div>
 <canvas id="starfield" aria-hidden="true"></canvas>
 <header class="topbar glass">
-  <span class="logo"><img src="/assets/brand/icon-64.png" alt="" width="22" height="22" hidden onload="this.hidden=false" onerror="this.hidden=true">orch</span>
-  <span class="badge">指挥台</span>
-  <button class="proj" id="proj" type="button" aria-haspopup="dialog" aria-expanded="false" title="切换项目（Ctrl+K）">
-    <span class="proj-name" id="proj-name">未选择项目</span>
-    <span class="proj-lock" id="proj-lock" hidden>锁定</span>
-    <span class="commander-decision" id="proj-decision" hidden>◆ 待确认</span>
-    <span class="proj-caret">▾</span>
-  </button>
-  <span class="grow"></span>
-  <span class="sync" id="sync" title="每 1.5 秒同步"><span class="sync-dot"></span><span class="sync-label">同步</span></span>
-  <div class="counts" id="counts"></div>
-  <button class="screen-pill" id="screen-pill" type="button" hidden>
-    <span class="pill-dot" id="screen-dot" hidden></span><span id="screen-text">:8765</span>
-  </button>
-  <button class="pin-btn" id="pin-btn" type="button" hidden aria-pressed="false" title="置顶窗口">
-    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.6 1.6 14.4 6.4 12.5 8.3 10.9 7.9 7.6 11.2 7.9 12.9 6.4 14.4 1.6 9.6 3.1 8.1 4.8 8.4 8.1 5.1 7.7 3.5 9.6 1.6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.2 10.8 1.8 14.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-  </button>
-  <span class="clock" id="clock">--:--:--</span>
-  <button class="stage-toggle" id="stage-toggle" type="button" title="角色舞台（Alt+C）" aria-label="角色舞台" aria-pressed="true" aria-controls="character-deck"><span aria-hidden="true">◫</span> <span class="toggle-label">角色舞台</span></button>
-  <button id="commander-toggle" type="button" aria-controls="harness" title="前往总指挥对话（Ctrl+`）"><span class="commander-dot" aria-hidden="true"></span>指挥席</button>
-  <button id="theme-toggle" type="button" title="切换至晨曦星穹（亮色）" aria-label="切换至晨曦星穹（亮色）">☼</button>
-  <button class="more-toggle" id="more-toggle" type="button" aria-label="更多操作" aria-expanded="false" aria-controls="more-menu">⋯</button>
+  <div class="topbar-content">
+    <div class="topbar-main">
+      <span class="logo"><img src="/assets/brand/icon-64.png" alt="" width="22" height="22" hidden onload="this.hidden=false" onerror="this.hidden=true">orch</span>
+      <span class="badge">指挥台</span>
+      <button class="proj" id="proj" type="button" aria-haspopup="dialog" aria-expanded="false" title="切换项目（Ctrl+K）">
+        <span class="proj-name" id="proj-name">未选择项目</span>
+        <span class="proj-lock" id="proj-lock" hidden>锁定</span>
+        <span class="commander-decision" id="proj-decision" hidden>◆ 待确认</span>
+        <span class="proj-caret">▾</span>
+      </button>
+      <span class="grow"></span>
+      <span class="sync" id="sync" title="每 1.5 秒同步"><span class="sync-dot"></span><span class="sync-label">同步</span></span>
+      <div class="counts" id="counts"></div>
+    </div>
+    <div class="topbar-actions">
+      <button class="screen-pill" id="screen-pill" type="button" hidden>
+        <span class="pill-dot" id="screen-dot" hidden></span><span id="screen-text">:8765</span>
+      </button>
+      <button class="pin-btn" id="pin-btn" type="button" hidden aria-pressed="false" title="置顶窗口">
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.6 1.6 14.4 6.4 12.5 8.3 10.9 7.9 7.6 11.2 7.9 12.9 6.4 14.4 1.6 9.6 3.1 8.1 4.8 8.4 8.1 5.1 7.7 3.5 9.6 1.6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.2 10.8 1.8 14.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+      </button>
+      <span class="clock" id="clock">--:--:--</span>
+      <button class="stage-toggle" id="stage-toggle" type="button" title="角色舞台（Alt+C）" aria-label="角色舞台" aria-pressed="true" aria-controls="character-deck"><span aria-hidden="true">◫</span> <span class="toggle-label">角色舞台</span></button>
+      <button id="commander-toggle" type="button" aria-controls="harness" title="前往总指挥对话（Ctrl+`）" aria-label="指挥席">
+        <span class="commander-dot" aria-hidden="true"></span><svg class="commander-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5zm4 5 2 2-2 2m5 0h3"/></svg><span class="toggle-label">指挥席</span>
+      </button>
+      <button id="theme-toggle" type="button" title="切换至晨曦星穹（亮色）" aria-label="切换至晨曦星穹（亮色）">☼</button>
+      <button class="more-toggle" id="more-toggle" type="button" aria-label="更多操作" aria-expanded="false" aria-controls="more-menu">⋯</button>
+    </div>
+  </div>
 </header>
 
 <div class="broadcast" id="broadcast">
@@ -452,6 +460,7 @@
     </div>
     <p id="settings-error" role="status" hidden></p>
     <div class="settings-actions">
+      <span class="settings-version" id="settings-version" aria-live="polite"></span>
       <button id="settings-cancel" type="button" autofocus>取消</button>
       <button class="btn-primary" id="settings-save" type="submit">保存设置</button>
     </div>
