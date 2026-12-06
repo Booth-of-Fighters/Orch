@@ -116,16 +116,38 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("const beat = Math.max(1, Math.round(gap / (live ? 60 : 30) * 1000));", self.NOTES)   # 刚演完的：少一半、慢一半
         self.assertIn("const dim = live ? 1 : 0.6;", self.NOTES)                                             # 也淡一些
 
+    RECIPES = HTML[HTML.index("const NOTE_RECIPES = {"):HTML.index("function noteShape(id, r, down) {")]
+    KINDS = re.findall(r"^  (\w+): +\{heads:", RECIPES, re.M)
+
     def test_notes_above_the_middle_line_have_stems_down(self):
         self.assertIn('(lift < 0 ? "d" : "")', self.NOTES)
-        for kind in ("q", "e", "b", "qd", "ed", "bd"):
-            self.assertEqual(HTML.count('<g id="flow-note-%s" class="note-shape">' % kind), 1)
+        # 每种音符都生成朝上、朝下两个形状
+        self.assertIn("noteShape(id, r, false) + noteShape(id, r, true)", HTML)
+        self.assertIn("""'<g id="flow-note-' + id + (down ? "d" : "") + '" class="note-shape">'""", HTML)
         lifts = [float(x) for x in re.search(r"const NOTE_LIFTS = \[([^\]]+)\]", HTML).group(1).split(",")]
-        self.assertTrue(all(abs(x) <= 2.6 and x != 0 for x in lifts))               # 离中线不远（尾迹在中线上），也不悬在正中
+        self.assertTrue(all(abs(x) <= 2.6 and x != 0 for x in lifts))               # 都落在谱内，也不悬在正中分不出朝向
+
+    def test_there_are_many_kinds_of_notes(self):
+        self.assertGreaterEqual(len(self.KINDS), 12)
+        self.assertEqual(len(self.KINDS), len(set(self.KINDS)))
+        for needed in ("hollow: true", "stem: false", "flags: 2", "beams: 2", "dot: true", 'sign: "sharp"', 'sign: "flat"'):
+            self.assertIn(needed, self.RECIPES)       # 空心的、没符干的、十六分、双符杠、附点、升降号都有
+
+    def test_kind_ids_cannot_collide_with_the_stems_down_suffix(self):
+        # 朝下的形状 id 是「种类 + d」。种类里要是有个 bd，就会和 b 朝下的撞上。
+        for kind in self.KINDS:
+            self.assertFalse(kind + "d" in self.KINDS, kind)
+
+    def test_melody_only_uses_kinds_that_exist_and_rarely_repeats(self):
+        melody = re.findall(r'"(\w+)"', re.search(r"const NOTE_KINDS = \[([^\]]+)\]", HTML).group(1))
+        self.assertTrue(set(melody) <= set(self.KINDS))
+        self.assertEqual(set(melody), set(self.KINDS))                   # 每种都用上了
+        self.assertTrue(all(a != b for a, b in zip(melody, melody[1:] + melody[:1])))   # 相邻两个不重样（首尾相接也算）
 
     def test_note_shapes_are_styled_where_use_can_see_them(self):
         # <use> 引用的形状只认 defs 里原件上的选择器，写成 .note ellipse 不生效（音符会变成黑的、没有符干）
-        self.assertIn(".note-shape ellipse,.note-shape polygon{fill:currentColor}", HTML)
+        self.assertIn(".note-shape ellipse,.note-shape polygon,.note-shape circle{fill:currentColor}", HTML)
+        self.assertIn(".note-shape ellipse.hollow{fill:none;stroke:currentColor;stroke-width:1.5}", HTML)
         self.assertFalse(".note ellipse" in HTML)
 
     def test_notes_move_without_script_and_stand_still_under_reduced_motion(self):
@@ -160,23 +182,15 @@ class ScoreTest(unittest.TestCase):
         self.assertFalse("<marker" in build)
         self.assertFalse("marker-end" in HTML)
 
-    def test_light_streak_tapers_away_from_the_note(self):
-        # 几层同样淡的虚线，越长的越细，头都对在符头后面：叠起来靠近音符的地方最亮最粗
-        tails = [list(map(float, t)) for t in re.findall(r"\[(\d+), ([\d.]+)\]", re.search(r"const NOTE_TAILS = (.+?);", HTML).group(1))]
-        self.assertGreaterEqual(len(tails), 5)
-        for (long1, wide1), (long2, wide2) in zip(tails, tails[1:]):
-            self.assertGreater(long1, long2)
-            self.assertLess(wide1, wide2)
-        self.assertIn('tail.setAttribute("stroke-dasharray", long + " " + (gap - long).toFixed(3));', self.NOTES)   # 周期 = 音符的间隔
-        self.assertIn("const from = long + NOTE_TAIL_LEAD;", self.NOTES)
-        self.assertIn('tail.setAttribute("stroke-dashoffset", (from - gap / 2).toFixed(3));', self.NOTES)            # 不动时也对在音符后面
-        self.assertIn('tail.setAttribute("d", run);', self.NOTES)                                                     # 流光也只到终止线前
+    def test_there_is_no_light_streak(self):
+        # 流光试过，太晃，去掉了：谱线上只有音符和残影
+        for gone in ("NOTE_TAILS", "note-tail", "stroke-dashoffset"):
+            self.assertFalse(gone in self.NOTES, gone)
+        self.assertFalse(".note-tail" in HTML)
 
-    def test_everything_stays_in_step(self):
-        # 音符一圈 = beat × count 毫秒，流光一个周期 = beat 毫秒，都是整毫秒：页面开多久都不会错开
+    def test_notes_and_afterimages_share_one_beat(self):
+        # 一圈 = beat × count，开始时间都是整毫秒：残影和音符的间隔不会算出误差
         self.assertIn("const lap = beat * count;", self.NOTES)
-        self.assertIn('slide.setAttribute("dur", sec(beat));', self.NOTES)
-        self.assertIn('slide.setAttribute("to", (from - gap).toFixed(3));', self.NOTES)
         self.assertEqual(self.NOTES.count('setAttribute("dur", sec(lap));'), 2)          # 走和淡入淡出同一个周期
         self.assertIn('const sec = ms => (ms / 1000).toFixed(3) + "s";', self.NOTES)
 
@@ -188,10 +202,9 @@ class ScoreTest(unittest.TestCase):
     def test_light_theme_has_light_paper_and_darker_notes(self):
         self.assertIn('[data-theme="lumen"] .staff-g{stroke:#F3F1FB}', HTML)
         self.assertIn('[data-theme="lumen"] .note,[data-theme="lumen"] .note-ghost{color:color-mix(in srgb,var(--c) 68%,#2A2450)}', HTML)
-        self.assertIn('[data-theme="lumen"] .note-tail{stroke:color-mix(in srgb,var(--c) 78%,#2A2450)}', HTML)
 
     def test_saver_mode_drops_the_glow(self):
-        self.assertIn(':root[data-vram="saver"] .note,:root[data-vram="saver"] .note-tails{filter:none}', HTML)
+        self.assertIn(':root[data-vram="saver"] .note{filter:none}', HTML)
         self.assertIn(':root[data-vram="saver"] .note-ghost{display:none}', HTML)      # 省显存时也不画残影
 
     def test_stats_mode_shows_counts_not_live_status(self):
