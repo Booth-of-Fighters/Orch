@@ -140,21 +140,23 @@ button[hidden]{display:none}
 .n-role.n-live{fill:var(--text)}
 .node.has-run{cursor:pointer}
 .node.busy{animation:nodeBreath 2.4s ease-in-out infinite}
-/* 管道：外圈一道边、里面是空的管腔；有任务时管腔里有一股带颜色的水往任务的方向流。 */
-.pipe-rim,.pipe-core,.pipe-flow{fill:none;stroke-linecap:round;stroke-linejoin:round}
-.pipe-rim{stroke:var(--line-interactive);stroke-width:11;opacity:.55}
-.pipe-core{stroke:var(--reading-bg);stroke-width:8.4}
-[data-theme="lumen"] .pipe-core{stroke:#F3F1FB}                                       /* 浅色主题：管腔也是浅的，不是一根黑管 */
-[data-theme="lumen"] .pipe-rim{opacity:.7}
-[data-theme="lumen"] .pipe-flow{stroke:color-mix(in srgb,var(--c) 70%,#2A2450)}       /* 浅底上把水压深一点，浅色成员的水也看得清 */
-.pipe-flow{stroke:var(--c);stroke-width:4.6;opacity:0}
-.edge.flowing .pipe-flow{opacity:1;stroke-dasharray:15 9 5 9;animation:pipeFlow 1.15s linear infinite;filter:drop-shadow(0 0 5px var(--c))}
-.edge.flowing.recent .pipe-flow{opacity:.62;animation-duration:2.3s;filter:none}      /* 刚流过去的：慢一点、淡一点 */
-.edge.flowing .pipe-rim{stroke:var(--c);opacity:.5}
-.edge.hl .pipe-rim{stroke:var(--c);opacity:.9}
-@keyframes pipeFlow{to{stroke-dashoffset:-38}}                                        /* 38 = 一组虚线的总长，循环起来不跳 */
-@media (prefers-reduced-motion:reduce){.edge.flowing .pipe-flow{animation:none;stroke-dasharray:none}}
-:root[data-vram="saver"] .edge.flowing .pipe-flow{filter:none}                        /* 省显存：水照流，不加辉光 */
+/* 五线谱：每条连线是一条五线谱，有任务时音符沿着谱线往任务的方向走。
+   五根线用同一条路径叠五层描出来：线、底、线、底、线，宽度依次是 4d+t、4d−t、2d+t、2d−t、t（线距 d=2.6，线粗 t=0.9）。 */
+.staff-l,.staff-g{fill:none;stroke-linecap:butt;stroke-linejoin:round}
+.staff-l{stroke:var(--line-interactive);opacity:.62}
+.staff-g{stroke:var(--reading-bg)}
+.staff-l.s1{stroke-width:11.3}.staff-g.g1{stroke-width:9.5}
+.staff-l.s2{stroke-width:6.1}.staff-g.g2{stroke-width:4.3}
+.staff-l.s3{stroke-width:.9}
+[data-theme="lumen"] .staff-g{stroke:#F3F1FB}                                         /* 浅色主题：谱纸是浅的 */
+.edge.flowing .staff-l{stroke:color-mix(in srgb,var(--c) 62%,var(--line-interactive));opacity:.9}
+.edge.hl .staff-l{stroke:var(--c);opacity:1}
+.note{color:var(--c);filter:drop-shadow(0 0 4px var(--c))}
+.note-shape ellipse,.note-shape polygon{fill:currentColor}                             /* 形状定义在 defs 里，<use> 引用时选择器只认 defs 里的原件，颜色靠 currentColor 传进去 */
+.note-shape path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round}
+.edge.recent .note{opacity:.6;filter:none}                                             /* 刚演完的：音符少一些、慢一些、淡一些 */
+[data-theme="lumen"] .note{color:color-mix(in srgb,var(--c) 68%,#2A2450);filter:none}   /* 浅底上把音符压深一点 */
+:root[data-vram="saver"] .note{filter:none}                                           /* 省显存：音符照走，不加辉光 */
 .buoy{cursor:pointer}
 .buoy rect{fill:var(--card);stroke:color-mix(in srgb,var(--c) 55%,var(--line-2));stroke-width:1}
 .buoy:hover rect{stroke:var(--c)}
@@ -3869,7 +3871,7 @@ function renderEvents() {
 }
 
 /* ── 流转图 ─────────────────────────────────── */
-const FLOW_PAD = 22;
+const FLOW_PAD = 28;
 const flowView = {top: 0, bottom: 300};      // 当前这张图在 0–300 坐标里实际用到的上下边界
 // 这张图的骨架：你 → 总指挥 → 两列成员。左列是把关的（出方案、验收、审查），右列是干活的。
 // 每个成员有一条自己的路，互不共用：
@@ -3913,7 +3915,7 @@ function layoutNodes(nodes, commander, roles) {
   // 右列每个成员从左列的哪条通道过去：上方、各行之间的空隙、下方，自上而下各占一条
   const aYs = (cols[0] || []).map((nd, i) => rowY(i, cols[0].length));
   const channels = aYs.length
-    ? [aYs[0] - 30 - 26].concat(aYs.slice(1).map((y, i) => (y + aYs[i]) / 2), [aYs[aYs.length - 1] + 30 + 12])
+    ? [aYs[0] - 30 - 26].concat(aYs.slice(1).map((y, i) => (y + aYs[i]) / 2), [aYs[aYs.length - 1] + 30 + 18])
     : [150];
   const b = cols[1] || [];
   const channelOf = i => channels[b.length === 1 ? Math.floor((channels.length - 1) / 2)
@@ -3989,7 +3991,7 @@ function pathFor(e, pos) {
   const L = n => ({x: n.x - 120, y: n.y}), R = n => ({x: n.x + 120, y: n.y});
   const P = (x, y) => ({x, y});
   const member = n => n.col === "A" || n.col === "B";
-  // 每个成员一根管道，沿它自己的路走。两头落在节点的边上：总指挥那头按出口所在的边对齐（右端是半圆）。
+  // 每个成员一条五线谱，沿它自己的路走。两头落在节点的边上：总指挥那头按出口所在的边对齐（右端是半圆）。
   const along = key => {
     const route = flowRoutes.get(key);
     if (!route) return [];
@@ -4002,8 +4004,8 @@ function pathFor(e, pos) {
   if (a.col === "user" && b.col === "cmd") pts = [R(a), L(b)];
   else if (a.col === "cmd" && b.col === "user") pts = [L(a), R(b)];
   else if (a.col === "cmd" && member(b)) pts = along(e.to);
-  else if (member(a) && b.col === "cmd") pts = along(e.from).reverse();   // 倒着画，水流的方向就是往回
-  return pts && pts.length > 1 ? roundedPath(pts) : null;      // 成员之间没有直通的管道，都经总指挥
+  else if (member(a) && b.col === "cmd") pts = along(e.from).reverse();   // 倒着画，音符的方向就是往回
+  return pts && pts.length > 1 ? roundedPath(pts) : null;      // 成员之间没有直通的谱线，都经总指挥
 }
 // 统计模式下每个节点第二行写的内容：这个成员各类任务做了几次。
 let flowStats = new Map();
@@ -4042,7 +4044,7 @@ function statsEdges() {
 }
 function edgeKey(e) {
   if (e.need) return "need@" + (e.flow ? e.flow.dir : "idle");
-  if (e.baseline) return "pipe@" + (e.flow && e.flow.dir === "back" ? e.from : e.to) + "@" + (e.flow ? e.flow.dir : "idle");
+  if (e.baseline) return "staff@" + (e.flow && e.flow.dir === "back" ? e.from : e.to) + "@" + (e.flow ? e.flow.dir : "idle");
   if (e.stats) return "stats@" + e.to + "@" + (e.label || "");
   if (e.baseline) return "base@" + e.to;
   return (e.id || "edge") + "@" + (e.run_id || "");
@@ -4055,12 +4057,57 @@ function buoyText(e) {
   const took = fmtDur(started, e.recent ? ended : null);
   return e.label + (took && took !== "-" ? " · " + took : "");
 }
-// 管道里的水流：每个成员一根管道（外加「你 ↔ 总指挥」一根），有任务时水往任务的方向流。
-//   总指挥派出去的任务：水从总指挥流向成员；成员交回来：水从成员流回总指挥。
+// 音符的样子：四分音符、八分音符、连在一起的两个八分音符。原点在符头中心，符头比谱线的间距大，为的是看得清。
+const NOTE_HEAD = '<ellipse rx="3.4" ry="2.5" transform="rotate(-22)"/>';
+const NOTE_DEFS =
+  // 符干朝上（符头在中线以下时用）
+  '<g id="flow-note-q" class="note-shape">' + NOTE_HEAD + '<path d="M3.1 -1V-13.5"/></g>' +
+  '<g id="flow-note-e" class="note-shape">' + NOTE_HEAD + '<path d="M3.1 -1V-13.5c.7 3.4 4.9 3.9 3.5 8.6"/></g>' +
+  '<g id="flow-note-b" class="note-shape">' + NOTE_HEAD + '<ellipse cx="9.6" cy="-2.6" rx="3.4" ry="2.5" transform="rotate(-22 9.6 -2.6)"/>' +
+    '<path d="M3.1 -1V-13.5M12.7 -3.6V-16.1"/><polygon points="2.5,-14.4 13.3,-17 13.3,-14.6 2.5,-12"/></g>' +
+  // 符干朝下（符头在中线以上时用），和真的乐谱一样。这样音符上下各占十来个单位，不会一边倒地往上戳进旁边的节点。
+  '<g id="flow-note-qd" class="note-shape">' + NOTE_HEAD + '<path d="M-3.1 1V13.5"/></g>' +
+  '<g id="flow-note-ed" class="note-shape">' + NOTE_HEAD + '<path d="M-3.1 1V13.5c.7 -3.4 4.9 -3.9 3.5 -8.6"/></g>' +
+  '<g id="flow-note-bd" class="note-shape">' + NOTE_HEAD + '<ellipse cx="9.6" cy="-2.6" rx="3.4" ry="2.5" transform="rotate(-22 9.6 -2.6)"/>' +
+    '<path d="M-3.1 1V13.5M6.5 -1.6V10.9"/><polygon points="-3.7,12.2 7.1,9.6 7.1,12 -3.7,14.6"/></g>';
+const NOTE_KINDS = ["e", "q", "b", "q", "e", "e", "b", "q"];
+const NOTE_LIFTS = [-2.6, 1.3, -1.3, 2.6, -3.9, 1.3, 3.9];      // 高低错开，落在线上或线间（半个线距 1.3 一级）
+// 在一条有任务的五线谱上放音符。隔 46（刚演完的隔 84）放一个，每秒走 60（刚演完的 30），所以谱线长短不同、音符的疏密和快慢是一样的。
+// 用 SVG 自带的 animateMotion 沿路径走，不用脚本每帧去挪；系统开了「减少动态效果」时音符停在谱线上不动。
+function addNotes(g, e, path) {
+  const live = e.flow.active;
+  const count = Math.max(1, Math.round(e.len / (live ? 46 : 84)));
+  const dur = e.len / (live ? 60 : 30);
+  let seed = 0;
+  for (const ch of g.dataset.key) seed += ch.charCodeAt(0);       // 每个成员一段自己的旋律，重画时不变
+  for (let i = 0; i < count; i++) {
+    const note = document.createElementNS(SVGNS, "g");
+    note.setAttribute("class", "note");
+    const use = document.createElementNS(SVGNS, "use");
+    const lift = NOTE_LIFTS[(seed + i * 3) % NOTE_LIFTS.length];
+    use.setAttribute("href", "#flow-note-" + NOTE_KINDS[(seed + i) % NOTE_KINDS.length] + (lift < 0 ? "d" : ""));
+    use.setAttribute("y", lift);
+    note.appendChild(use);
+    if (reduced) {
+      const pt = path.getPointAtLength((i + 0.5) / count * e.len);
+      note.setAttribute("transform", "translate(" + pt.x + " " + pt.y + ")");
+    } else {
+      const move = document.createElementNS(SVGNS, "animateMotion");
+      move.setAttribute("path", e.d);
+      move.setAttribute("dur", dur.toFixed(2) + "s");
+      move.setAttribute("begin", (-(i / count) * dur).toFixed(2) + "s");
+      move.setAttribute("repeatCount", "indefinite");
+      note.appendChild(move);
+    }
+    g.appendChild(note);
+  }
+}
+// 谱线上的音符往哪边走：每个成员一条五线谱（外加「你 ↔ 总指挥」一条），有任务时音符往任务的方向走。
+//   总指挥派出去的任务：音符从总指挥走向成员；成员交回来：音符从成员走回总指挥。
 //   交回给「你」的（方案呈交裁定、审查通过）：成员 → 总指挥，再 总指挥 → 你。
 //   成员之间的（审查打回返工）：也经总指挥转，审查的人 → 总指挥 → 执行的人。
-// 同一根管道同时有两个方向时，正在进行的优先于刚结束的。
-function pipeFlows(wf) {
+// 同一条谱线同时有两个方向时，正在进行的优先于刚结束的。
+function noteFlows(wf) {
   const flows = new Map();
   const set = (key, dir, e, active) => {
     const had = flows.get(key);
@@ -4127,29 +4174,30 @@ function buildFlow(wf, edges) {
     return markers.get(color);
   };
   edges.forEach(e => {
-    // 水的颜色跟着成员走：这根管道连的是谁，就用谁的颜色。
+    // 音符的颜色跟着成员走：这条谱线连的是谁，就用谁的颜色。
     const who = e.from === wf.commander || e.from === "user" ? e.to : e.from;
     e.color = e.flow ? e.flow.color : e.need ? "var(--user)" : agentColor(who);
     e.hlColor = e.color;
-    e.marker = e.flow ? markerId(e.color) : "";       // 只有水在流的管道，下游那头才有箭头
+    e.marker = e.flow ? markerId(e.color) : "";       // 只有在演奏的谱线，终点那头才有箭头
   });
   let svg = "<defs>";
   for (const [color, id] of markers) {
-    svg += '<marker id="' + id + '" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto">' +
+    svg += '<marker id="' + id + '" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto">' +
       '<path d="M0,0 L10,5 L0,10 L2.8,5 Z" fill="' + color + '"/></marker>';
   }
-  svg += "</defs>";
+  svg += NOTE_DEFS + "</defs>";
   for (const e of edges) {
     const d = pathFor(e, pos);
     if (!d) continue;
     e.d = d;
     e.key = edgeKey(e);
-    const cls = "edge pipe" + (e.need ? " need" : "") + (e.flow ? " flowing" + (e.flow.active ? " on" : " recent") : "");
+    const cls = "edge staff" + (e.need ? " need" : "") + (e.flow ? " flowing" + (e.flow.active ? " on" : " recent") : "");
     const marker = e.marker ? "url(#" + e.marker + ")" : "";
     const markerHl = marker;
     svg += '<g class="' + cls + '" data-key="' + esc(e.key) + '" data-from="' + esc(e.from) + '" data-to="' + esc(e.to) + '" data-marker="' + marker + '" data-marker-hl="' + markerHl + '" style="--c:' + e.color + '">' +
-      '<path class="pipe-rim" d="' + d + '"/><path class="pipe-core" d="' + d + '"/>' +
-      '<path class="edge-line pipe-flow" d="' + d + '"' + (marker ? ' marker-end="' + marker + '"' : '') + '/></g>';
+      '<path class="staff-l s1" d="' + d + '"/><path class="staff-g g1" d="' + d + '"/>' +
+      '<path class="staff-l s2" d="' + d + '"/><path class="staff-g g2" d="' + d + '"/>' +
+      '<path class="edge-line staff-l s3" d="' + d + '"' + (marker ? ' marker-end="' + marker + '"' : '') + '/></g>';
   }
   for (const n of wf.nodes || []) {
     const p = pos.get(n.key);
@@ -4183,6 +4231,7 @@ function buildFlow(wf, edges) {
     let len = 0;
     try { len = path.getTotalLength(); } catch (err) { len = 0; }
     e.len = len;
+    if (len > 0 && e.flow) addNotes(g, e, path);
   });
   flowLive = statsMode ? new Map() : liveByNode(wf, flowEvents(wf));
   paintNodeStatus();
@@ -4234,7 +4283,7 @@ function addStaticLabel(path, len, text) {
   const t = document.createElementNS(SVGNS, "text");
   t.setAttribute("class", "stat-label");
   t.setAttribute("x", mid.x);
-  t.setAttribute("y", mid.y - 11);          // 管道半宽 5.5，字放在管道上沿之上
+  t.setAttribute("y", mid.y - 11);          // 五线谱半宽 5.6，字放在最上面那根线之上
   t.textContent = text;
   flowEl.appendChild(t);
 }
@@ -4374,14 +4423,14 @@ function renderFlow() {
     if (n.key === "user" || n.key === wf.commander) continue;
     edges.push({id:"base", from:wf.commander, to:n.key, baseline:true});
   }
-  const flows = statsMode ? new Map() : pipeFlows(wf);
+  const flows = statsMode ? new Map() : noteFlows(wf);
   for (const e of edges) {
     const flow = flows.get(e.need ? "user" : e.to);
     if (!flow) continue;
     e.flow = flow;
-    if (flow.dir === "back") [e.from, e.to] = [e.to, e.from];      // 倒着画，水就往回流
+    if (flow.dir === "back") [e.from, e.to] = [e.to, e.from];      // 倒着画，音符就往回走
   }
-  if (statsMode) flowStats = statsByNode(wf);      // 统计模式：次数写在各自的节点里，管道都是空的
+  if (statsMode) flowStats = statsByNode(wf);      // 统计模式：次数写在各自的节点里，谱线上没有音符
   const sig = (wf.nodes || []).map(n => n.key + ":" + n.color + ":" + n.label).join("|") + "#" +
     edges.map(e => edgeKey(e)).join("|") + "#" +
     (statsMode ? "stats:" + [...flowStats].map(([k, v]) => k + "=" + v).join(";")

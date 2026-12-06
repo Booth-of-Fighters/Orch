@@ -39,7 +39,7 @@ class RoutingTest(unittest.TestCase):
 
     def test_right_column_members_use_separate_channels_around_the_left_column(self):
         # 通道自上而下：左列上方、各行之间的空隙、左列下方
-        self.assertIn("[aYs[0] - 30 - 26].concat(aYs.slice(1).map((y, i) => (y + aYs[i]) / 2), [aYs[aYs.length - 1] + 30 + 12])", LAYOUT)
+        self.assertIn("[aYs[0] - 30 - 26].concat(aYs.slice(1).map((y, i) => (y + aYs[i]) / 2), [aYs[aYs.length - 1] + 30 + 18])", LAYOUT)
         self.assertIn("Math.round(i * (channels.length - 1) / (b.length - 1))", LAYOUT)     # 右列各行各占一条
 
     def test_three_groups_leave_the_commander_from_three_sides(self):
@@ -47,13 +47,13 @@ class RoutingTest(unittest.TestCase):
         self.assertIn('if (l.exit === "top") pts = [P(l.portX, 120), P(l.portX, l.t), P(bx, l.t), P(bx, l.y), P(inX, l.y)];', LAYOUT)
         self.assertIn('else if (l.exit === "bottom") pts = [P(l.portX, 180), P(l.portX, l.t), P(bx, l.t), P(bx, l.y), P(inX, l.y)];', LAYOUT)
 
-    def test_pipes_of_different_members_keep_their_distance(self):
-        # 管道外圈宽 11：相邻两根的出口、拐弯处、两列之间的竖段都要隔得比它宽
+    def test_staves_of_different_members_keep_their_distance(self):
+        # 五线谱宽 11.3：相邻两条的出口、拐弯处、两列之间的竖段都要隔得比它宽
         step = int(re.search(r"const step = Math\.min\((\d+), 28 / list\.length\);", LAYOUT).group(1))
         turn = int(re.search(r"l\.turnX = 558 \+ j \* (\d+);", LAYOUT).group(1))
         between = int(re.search(r"\(b\.length - 1\) / 2\) \* (\d+);", LAYOUT).group(1))
         port = int(re.search(r"l\.portX = 480 - j \* (\d+);", LAYOUT).group(1))
-        rim = float(re.search(r"\.pipe-rim\{stroke:[^;]+;stroke-width:([\d.]+)", HTML).group(1))
+        rim = float(re.search(r"\.staff-l\.s1\{stroke-width:([\d.]+)\}", HTML).group(1))
         for spacing in (step, turn, between, port):
             self.assertGreaterEqual(spacing, rim)
 
@@ -62,14 +62,14 @@ class RoutingTest(unittest.TestCase):
         self.assertIn("fan(side.filter(l => l.t < 150).sort((p, q) => p.t - q.t), -1);", LAYOUT)
         self.assertIn("fan(side.filter(l => l.t > 150).sort((p, q) => q.t - p.t), 1);", LAYOUT)
 
-    def test_pipe_ends_sit_on_the_node_edges(self):
+    def test_staff_ends_sit_on_the_node_edges(self):
         self.assertIn("first.x = 420 + 90 + Math.sqrt(Math.max(0, 900 - (first.y - 150) * (first.y - 150)));", ROUTING)
 
     def test_no_shared_trunk_or_lanes_remain(self):
         for gone in ("busA", "gapY", "FLOW_LANES", "assignLanes", "e.lane"):
             self.assertFalse(gone in FLOW_JS, gone)
 
-    def test_one_pipe_per_member_and_nothing_between_members(self):
+    def test_one_staff_per_member_and_nothing_between_members(self):
         self.assertIn("else if (a.col === \"cmd\" && member(b)) pts = along(e.to);", ROUTING)
         self.assertIn("else if (member(a) && b.col === \"cmd\") pts = along(e.from).reverse();", ROUTING)
         self.assertIn("return pts && pts.length > 1 ? roundedPath(pts) : null;", ROUTING)
@@ -79,10 +79,10 @@ class RoutingTest(unittest.TestCase):
 
 
 
-class WaterTest(unittest.TestCase):
-    """有任务时，管道里的水往任务的方向流。"""
+class ScoreTest(unittest.TestCase):
+    """每条连线是一条五线谱；有任务时音符沿着谱线往任务的方向走。"""
 
-    FLOWS = HTML[HTML.index("function pipeFlows(wf) {"):HTML.index("function flowEvents(wf) {")]
+    FLOWS = HTML[HTML.index("function noteFlows(wf) {"):HTML.index("function flowEvents(wf) {")]
 
     def test_dispatch_flows_out_and_hand_in_flows_back(self):
         self.assertIn('set(e.to, "out", e, true);', self.FLOWS)
@@ -93,34 +93,62 @@ class WaterTest(unittest.TestCase):
         self.assertIn('if (e.to === "user") flows.set("user", flows.get("user") || {dir: "back"', self.FLOWS)
         self.assertIn('else if (e.to && e.to !== wf.commander) flows.set(e.to, flows.get(e.to) || {dir: "out"', self.FLOWS)
 
-    def test_backward_flow_is_drawn_by_reversing_the_pipe(self):
+    def test_backward_flow_is_drawn_by_reversing_the_staff(self):
         self.assertIn('if (flow.dir === "back") [e.from, e.to] = [e.to, e.from];', HTML)
 
-    def test_pipe_has_rim_core_and_flow(self):
-        self.assertIn("'<path class=\"pipe-rim\" d=\"' + d + '\"/><path class=\"pipe-core\" d=\"' + d + '\"/>'", HTML)
-        self.assertIn(".pipe-flow{stroke:var(--c);stroke-width:4.6;opacity:0}", HTML)   # 没任务时管腔是空的
+    def test_staff_is_five_evenly_spaced_lines(self):
+        # 同一条路径叠五层：线、底、线、底、线。宽度是 4d+t、4d−t、2d+t、2d−t、t，五根线才等距、等粗。
+        w = {k: float(v) for k, v in re.findall(r"\.staff-[lg]\.(s1|g1|s2|g2|s3)\{stroke-width:([\d.]+)\}", HTML)}
+        t = w["s3"]
+        d = (w["s1"] - t) / 4
+        self.assertAlmostEqual(w["g1"], 4 * d - t, places=6)
+        self.assertAlmostEqual(w["s2"], 2 * d + t, places=6)
+        self.assertAlmostEqual(w["g2"], 2 * d - t, places=6)
+        self.assertIn("'<path class=\"staff-l s1\" d=\"' + d + '\"/><path class=\"staff-g g1\" d=\"' + d + '\"/>'", HTML)
 
-    def test_animation_loops_seamlessly_and_respects_reduced_motion(self):
-        dash = list(map(int, re.search(r"\.edge\.flowing \.pipe-flow\{opacity:1;stroke-dasharray:([\d ]+);", HTML).group(1).split()))
-        offset = int(re.search(r"@keyframes pipeFlow\{to\{stroke-dashoffset:-(\d+)\}\}", HTML).group(1))
-        self.assertEqual(sum(dash), offset)                       # 位移等于一组虚线的总长，循环时不跳
-        self.assertIn("@media (prefers-reduced-motion:reduce){.edge.flowing .pipe-flow{animation:none;stroke-dasharray:none}}", HTML)
+    def test_notes_only_on_staves_with_a_task(self):
+        self.assertIn("if (len > 0 && e.flow) addNotes(g, e, path);", HTML)
+
+    def test_notes_keep_the_same_density_and_speed_on_any_staff(self):
+        notes = HTML[HTML.index("function addNotes(g, e, path) {"):HTML.index("// 谱线上的音符往哪边走")]
+        self.assertIn("const count = Math.max(1, Math.round(e.len / (live ? 46 : 84)));", notes)
+        self.assertIn("const dur = e.len / (live ? 60 : 30);", notes)                 # 刚演完的：少一半、慢一半
+        self.assertIn('move.setAttribute("begin", (-(i / count) * dur).toFixed(2) + "s");', notes)
+
+    def test_notes_above_the_middle_line_have_stems_down(self):
+        notes = HTML[HTML.index("function addNotes(g, e, path) {"):HTML.index("// 谱线上的音符往哪边走")]
+        self.assertIn('(lift < 0 ? "d" : "")', notes)
+        for kind in ("q", "e", "b", "qd", "ed", "bd"):
+            self.assertEqual(HTML.count('<g id="flow-note-%s" class="note-shape">' % kind), 1)
+        lifts = [float(x) for x in re.search(r"const NOTE_LIFTS = \[([^\]]+)\]", HTML).group(1).split(",")]
+        self.assertTrue(all(abs(x) <= 3.9 and x != 0 for x in lifts))               # 都落在谱内，没有悬在正中分不出朝向的
+
+    def test_note_shapes_are_styled_where_use_can_see_them(self):
+        # <use> 引用的形状只认 defs 里原件上的选择器，写成 .note ellipse 不生效（音符会变成黑的、没有符干）
+        self.assertIn(".note-shape ellipse,.note-shape polygon{fill:currentColor}", HTML)
+        self.assertFalse(".note ellipse" in HTML)
+
+    def test_notes_move_without_script_and_stand_still_under_reduced_motion(self):
+        notes = HTML[HTML.index("function addNotes(g, e, path) {"):HTML.index("// 谱线上的音符往哪边走")]
+        self.assertIn('document.createElementNS(SVGNS, "animateMotion")', notes)
+        self.assertIn("if (reduced) {", notes)
+        self.assertIn("path.getPointAtLength((i + 0.5) / count * e.len)", notes)
+        build = HTML[HTML.index("function buildFlow(wf, edges) {"):HTML.index("function addBuoy(")]
+        self.assertFalse("dotRefs.push" in build)
 
     def test_direction_is_not_motion_only(self):
-        self.assertIn('e.marker = e.flow ? markerId(e.color) : "";', HTML)        # 下游那头有箭头，关掉动效也看得出方向
+        self.assertIn('e.marker = e.flow ? markerId(e.color) : "";', HTML)        # 终点那头有箭头，音符不动时也看得出方向
+        self.assertIn('markerUnits="userSpaceOnUse"', HTML)                       # 中间那根谱线只有 0.9 粗，箭头不能按线宽缩
+
+    def test_light_theme_has_light_paper_and_darker_notes(self):
+        self.assertIn('[data-theme="lumen"] .staff-g{stroke:#F3F1FB}', HTML)
+        self.assertIn('[data-theme="lumen"] .note{color:color-mix(in srgb,var(--c) 68%,#2A2450);filter:none}', HTML)
+
+    def test_saver_mode_drops_the_glow(self):
+        self.assertIn(':root[data-vram="saver"] .note{filter:none}', HTML)
 
     def test_stats_mode_shows_counts_not_live_status(self):
         self.assertEqual(HTML.count("flowLive = statsMode ? new Map() : liveByNode(wf, flowEvents(wf));"), 2)
-
-    def test_light_theme_has_a_light_pipe(self):
-        self.assertIn('[data-theme="lumen"] .pipe-core{stroke:#F3F1FB}', HTML)
-
-    def test_saver_mode_drops_the_glow(self):
-        self.assertIn(':root[data-vram="saver"] .edge.flowing .pipe-flow{filter:none}', HTML)
-
-    def test_no_per_frame_script_animation_is_left(self):
-        build = HTML[HTML.index("function buildFlow(wf, edges) {"):HTML.index("function addBuoy(")]
-        self.assertFalse("dotRefs.push" in build)                 # 水流用 CSS 动画，不再每帧用脚本挪光点
 
 
 class StatusTest(unittest.TestCase):
