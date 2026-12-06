@@ -67,12 +67,20 @@ Var DesktopShortcutWanted
   ${If} $DesktopShortcutWanted == 1
     CreateShortCut "$DESKTOP\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
   ${EndIf}
+
+  ; 0.7.0 → 0.7.1 覆盖安装后「设置 → 应用」里的版本还停在旧版本。
+  ; 安装段的最后再写一遍名称和版本，保证和程序本身一致。
+  WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "DisplayName" "${UNINSTALL_DISPLAY_NAME}"
+  WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion" "${VERSION}"
 !macroend
 
 !macro customUnInstall
   ; createDesktopShortcut=false 时 electron-builder 不会自动删桌面快捷方式，
   ; 这里补上，免得卸载后还留一个指向空目录的 Orch.lnk。
-  Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+  ; 覆盖安装时新版会先静默跑旧卸载器（带 --updated），这时不能删，不然升级一次桌面图标就没了。
+  ${ifNot} ${isUpdated}
+    Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+  ${endIf}
 !macroend
 
 !macro customPageAfterChangeDir

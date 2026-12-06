@@ -200,13 +200,20 @@ class ServerTest(unittest.TestCase):
 class PackagingTest(unittest.TestCase):
     """0.7 起用 PyInstaller 运行时 + electron-builder 打包（规范 §10）。"""
 
-    def test_version_is_070_everywhere(self):
-        self.assertEqual((ROOT / "VERSION").read_text(encoding="utf-8").strip(), "0.7.1")
+    def test_version_matches_everywhere(self):
+        # 版本号只在 VERSION 里维护；Electron 的 package.json / lock 必须和它一致。
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
         pkg = json.loads((ROOT / "electron" / "package.json").read_text(encoding="utf-8"))
-        self.assertEqual(pkg["version"], "0.7.1")
+        self.assertEqual(pkg["version"], version)
         lock = json.loads((ROOT / "electron" / "package-lock.json").read_text(encoding="utf-8"))
-        self.assertEqual(lock["version"], "0.7.1")
-        self.assertEqual(lock["packages"][""]["version"], "0.7.1")
+        self.assertEqual(lock["version"], version)
+        self.assertEqual(lock["packages"][""]["version"], version)
+
+    def test_installer_keeps_registry_version_and_desktop_shortcut(self):
+        nsh = (ROOT / "build" / "installer.nsh").read_text(encoding="utf-8")
+        self.assertIn('"DisplayVersion" "${VERSION}"', nsh)
+        self.assertIn("${ifNot} ${isUpdated}", nsh)
 
     def test_pyinstaller_builds_runtime_only(self):
         spec = (ROOT / "build" / "orch.spec").read_text(encoding="utf-8")
