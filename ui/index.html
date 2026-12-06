@@ -467,15 +467,25 @@
       <button id="roles-cancel" type="button">取消</button>
       <button class="btn-primary" id="roles-apply" type="button">应用新分工</button>
     </div>
+    <form id="roles-models" aria-labelledby="roles-models-title">
+      <h3 id="roles-models-title">对话默认模型</h3>
+      <p id="roles-models-hint" class="roles-desc">这里决定新开对话时用哪个模型，所有项目通用；留空就用各 CLI 自带的默认。后台派活（dispatch）的模型不受这里影响。</p>
+      <div id="roles-model-rows" class="roles-rows"></div>
+      <p id="roles-model-feedback" class="roles-feedback" role="status" hidden></p>
+      <div class="settings-actions">
+        <button id="roles-model-retry" type="button" hidden>重试</button>
+        <button id="roles-model-save" type="submit" disabled>保存</button>
+      </div>
+    </form>
   </section>
 </dialog>
 
 <dialog id="harness-permission-dialog" class="shatter-dialog" aria-labelledby="harness-permission-title" aria-describedby="harness-permission-copy">
   <h2 id="harness-permission-title" class="card-title"></h2>
-  <p id="harness-permission-copy" class="card-desc">它在这个项目里改文件、跑命令都不再问你，直到你切回「逐条确认」。会话会重启并继续上次对话。删改文件、命令的后果无法自动撤销；如果它正在回复或等你确认，重启会先中止这一轮。</p>
+  <p id="harness-permission-copy" class="card-desc">开启后，<span id="harness-permission-member"></span> 在这个项目里改文件、跑命令都不再问你，直到你把开关拨回「关」。切换会重启会话并接着上次对话；已经改的文件、已经跑的命令无法自动撤销。如果它正在回复或等你确认，这一轮会先中止。</p>
   <div class="settings-actions">
-    <button id="harness-permission-cancel" type="button" autofocus>取消</button>
-    <button id="harness-permission-confirm" class="btn-primary" type="button">给完全权限</button>
+    <button id="harness-permission-cancel" type="button" autofocus>保持关闭</button>
+    <button id="harness-permission-confirm" class="btn-primary" type="button">开启完全权限</button>
   </div>
 </dialog>
 

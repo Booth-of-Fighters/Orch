@@ -184,6 +184,21 @@
   background:var(--glass-float);border-color:var(--glass-float-line);
   box-shadow:var(--shadow-2);backdrop-filter:var(--glass-float-blur);
 }
+#harness-permission-dialog {
+  width:min(560px,calc(100% - 2 * var(--space-4)));
+  padding:var(--space-6);
+  border:1px solid var(--glass-float-line);
+  border-radius:var(--radius-lg);
+  background:var(--overlay);
+  color:var(--text);
+}
+#harness-permission-dialog h2 { margin:0; font-size:18px; font-weight:500 }
+#harness-permission-dialog .settings-actions button { min-height:36px; border-color:var(--line-interactive) }
+#harness-permission-dialog #harness-permission-confirm {
+  background:var(--bad); border-color:var(--bad); color:var(--on-status);
+}
+#harness-permission-confirm:hover { opacity:.9 }
+#harness-permission-dialog .card-desc { margin:var(--space-3) 0 var(--space-4) }
 /* 8 个工作层与浮层交替使用模糊预算。 */
 :root:has(.popover:not([hidden]),.dialog-layer:not([hidden]),.state-layer:not([hidden]),.palette-layer:not([hidden]),#history-dialog[open],#settings-dialog[open],#harness-permission-dialog[open]){
   --glass-blur:none;

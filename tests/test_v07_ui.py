@@ -52,8 +52,7 @@ class TestHarnessUi(unittest.TestCase):
         self.assertIn("allow_once", self.src)
 
     def test_permission_copy(self):
-        for text in ("逐条确认", "完全权限", "给完全权限",
-                     "它在这个项目里改文件、跑命令都不再问你，直到你切回「逐条确认」。会话会重启并继续上次对话。"):
+        for text in ("完全权限：关", "完全权限：开", "保持关闭", "开启完全权限"):
             self.assertIn(text, self.src)
 
     def test_other_copy(self):

@@ -201,12 +201,12 @@ class PackagingTest(unittest.TestCase):
     """0.7 起用 PyInstaller 运行时 + electron-builder 打包（规范 §10）。"""
 
     def test_version_is_070_everywhere(self):
-        self.assertEqual((ROOT / "VERSION").read_text(encoding="utf-8").strip(), "0.7.0")
+        self.assertEqual((ROOT / "VERSION").read_text(encoding="utf-8").strip(), "0.7.1")
         pkg = json.loads((ROOT / "electron" / "package.json").read_text(encoding="utf-8"))
-        self.assertEqual(pkg["version"], "0.7.0")
+        self.assertEqual(pkg["version"], "0.7.1")
         lock = json.loads((ROOT / "electron" / "package-lock.json").read_text(encoding="utf-8"))
-        self.assertEqual(lock["version"], "0.7.0")
-        self.assertEqual(lock["packages"][""]["version"], "0.7.0")
+        self.assertEqual(lock["version"], "0.7.1")
+        self.assertEqual(lock["packages"][""]["version"], "0.7.1")
 
     def test_pyinstaller_builds_runtime_only(self):
         spec = (ROOT / "build" / "orch.spec").read_text(encoding="utf-8")

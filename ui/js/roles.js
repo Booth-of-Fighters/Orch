@@ -11,6 +11,7 @@ const ROLE_LABEL = Object.fromEntries(ROLE_POSITIONS.map(pos => [pos.key, pos.la
 const ROLE_PERSON = {claude:"claude", gemini:"gemini", chatgpt:"codex", deepseek:"deepseek"};
 
 let rolesData = null, rolesProjectId = null, rolesLoading = null, rolePop = null;
+let modelSettings = null;
 
 function rolePerson(bay) {
   return ROLE_PERSON[bay.key] || (CHARACTERS[bay.key] && CHARACTERS[bay.key].agents[0]) || bay.key;
@@ -73,6 +74,7 @@ function showSettingsPage(page, focusTab) {
   }
   $("settings-dialog").setAttribute("aria-labelledby", general ? "settings-tab-general" : "settings-tab-roles");
   $("settings-dialog").scrollTop = 0;
+  if (!general && modelSettings?.project !== state.projectId) void loadModelSettings();
   if (focusTab) (general ? tabGeneral : tabRoles).focus();
 }
 function bindSettingsTabs() {
@@ -92,6 +94,117 @@ function bindSettingsTabs() {
       if (page === "roles") loadRolesPage();
     });
   }
+}
+
+/* ── 对话默认模型 ───────────────────────────── */
+function modelSettingsFeedback(text, error = false) {
+  const feedback = $("roles-model-feedback");
+  feedback.textContent = text;
+  feedback.hidden = !text;
+  feedback.classList.toggle("roles-feedback", error);
+}
+
+function updateModelSave(settings) {
+  $("roles-model-save").disabled = settings.saving || !settings.fields.some(({input, saved}) =>
+    saved !== undefined && input.value.trim() !== saved);
+}
+
+async function loadModelSettings() {
+  const project = state.projectId;
+  const settings = {project, fields:[], saving:false};
+  modelSettings = settings;
+  const harness = window.orchHarness;
+  const rows = $("roles-model-rows"), retry = $("roles-model-retry");
+  rows.replaceChildren();
+  retry.hidden = true;
+  for (const [cli, name] of Object.entries(harness.cliNames)) {
+    const row = document.createElement("label");
+    row.className = "roles-row";
+    const caption = document.createElement("span");
+    caption.textContent = name;
+    const input = document.createElement("input");
+    const suggestions = document.createElement("datalist");
+    suggestions.id = "roles-models-" + cli;
+    input.setAttribute("list", suggestions.id);
+    input.setAttribute("aria-describedby", "roles-models-hint");
+    input.placeholder = "跟随 CLI 自带默认";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.disabled = true;
+    input.oninput = () => updateModelSave(settings);
+    row.append(caption, input, suggestions);
+    rows.append(row);
+    settings.fields.push({cli, name, input, suggestions});
+  }
+  updateModelSave(settings);
+  if (!harness.desktop || !project) {
+    modelSettingsFeedback(harness.desktop ? "打开一个项目后即可读取对话默认模型。" : "请在桌面版设置对话默认模型。");
+    return;
+  }
+  modelSettingsFeedback("正在读取对话默认模型…");
+  rows.setAttribute("aria-busy", "true");
+  try {
+    const sessions = await window.orchHost.call("harness.list", {project});
+    if (!Array.isArray(sessions)) throw new Error(sessions?.message || "无法读取对话成员");
+    const results = await Promise.allSettled(settings.fields.map(async field => {
+      const member = sessions.find(row => row.cli === field.cli);
+      if (!member) return;
+      const info = await window.orchHost.call("harness.models", {project, agent:member.agent});
+      if (!Array.isArray(info?.options)) throw new Error(info?.message || "无法读取模型清单");
+      field.saved = info.default ?? "";
+      field.input.value = field.saved;
+      for (const {id, label} of info.options) field.suggestions.append(new Option(label, id));
+      field.input.disabled = false;
+    }));
+    if (modelSettings !== settings) return;
+    const failed = results.some(result => result.status === "rejected");
+    const missing = settings.fields.filter(field => field.saved === undefined).map(field => field.name);
+    modelSettingsFeedback(missing.length ? "无法读取 " + missing.join("、") + " 的默认模型。" +
+      (failed ? "请重试。" : "请打开配置了对应成员的项目。") : "", failed);
+    retry.hidden = !failed;
+  } catch (error) {
+    if (modelSettings !== settings) return;
+    modelSettingsFeedback(error.message + "。请重试。", true);
+    retry.hidden = false;
+  } finally {
+    if (modelSettings === settings) rows.removeAttribute("aria-busy");
+  }
+}
+
+async function saveModelSettings(event) {
+  event.preventDefault();
+  const settings = modelSettings;
+  if (!settings || $("roles-model-save").disabled) return;
+  const harness = window.orchHarness;
+  const changes = settings.fields
+    .filter(({input, saved}) => saved !== undefined && input.value.trim() !== saved)
+    .map(field => ({field, model:field.input.value.trim() || null}));
+  for (const {field, model} of changes) {
+    const error = harness.modelNameError(model);
+    if (error) {
+      modelSettingsFeedback(field.name + " · " + error, true);
+      field.input.focus();
+      return;
+    }
+  }
+  settings.saving = true;
+  updateModelSave(settings);
+  for (const {input} of settings.fields) input.disabled = true;
+  $("roles-model-retry").disabled = true;
+  modelSettingsFeedback("正在保存对话默认模型…");
+  const results = await Promise.allSettled(changes.map(async ({field, model}) => {
+    await harness.saveDefaultModel(field.cli, model);
+    field.saved = model ?? "";
+    field.input.value = field.saved;
+  }));
+  if (modelSettings !== settings) return;
+  settings.saving = false;
+  for (const field of settings.fields) field.input.disabled = field.saved === undefined;
+  $("roles-model-retry").disabled = false;
+  updateModelSave(settings);
+  const errors = results.flatMap((result, i) => result.status === "rejected"
+    ? [changes[i].field.name + " · " + (result.reason?.message || "保存失败，请重试")] : []);
+  modelSettingsFeedback(errors.length ? errors.join("；") : "已保存对话默认模型。", !!errors.length);
 }
 
 /* ── 设置里的「成员与分工」 ─────────────────── */
@@ -367,6 +480,13 @@ function bootRoles() {
   bindRoleTags();
   bindSettingsTabs();
   $("roles-apply").addEventListener("click", applyRoles);
+  $("roles-models").addEventListener("submit", saveModelSettings);
+  $("roles-model-retry").onclick = loadModelSettings;
+  $("settings-dialog").addEventListener("close", () => {
+    modelSettings = null;
+    $("roles-model-retry").disabled = false;
+    $("roles-model-rows").removeAttribute("aria-busy");
+  });
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootRoles, {once:true});
 else bootRoles();

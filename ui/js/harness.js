@@ -15,6 +15,8 @@
     sleeping:"待命", starting:"正在启动", ready:"就绪", responding:"回应中",
     awaiting_approval:"等你确认", exited:"会话已结束"
   };
+  const cliNames = {claude:"Claude", codex:"ChatGPT (Codex)", agy:"Gemini (agy)", dsh:"DeepSeek (dsh)"};
+  const modelSources = {cli:"CLI 实报", config:"项目配置", builtin:"内置", recent:"最近"};
   const readTool = /^(?:read(?:_?file)?|grep|glob|list(?:_?(?:files|directory|dir))?)$/i;
   const shellTool = /^(?:bash|shell|exec_command|run_shell_command|local_shell)$/i;
   const editTool = /^(?:edit|write|multiedit|notebookedit|apply_patch|write_file|replace|edit_file)$/i;
@@ -22,7 +24,7 @@
   const sessions = new Map();
   const gridToggle = $("harness-grid-toggle");
   let projectId = "", commanderId = "claude", selection = "", boardSelection = "";
-  let focused = false, boardOpen = false, roster = null, modal = null, layoutKey = "";
+  let focused = false, boardOpen = false, roster = null, modal = null, modelPicker = null, layoutKey = "";
 
   function el(tag, className = "", value) {
     const node = document.createElement(tag);
@@ -48,6 +50,7 @@
   function session(agent) {
     if (!sessions.has(agent)) sessions.set(agent, {
       agent, project:projectId, state:"sleeping", permission:"ask", protocol:"stream", seq:0,
+      model:null, selected:null, defaultModel:null, modelVersion:0,
       entries:[], views:new Map(), pending:new Map(), tools:new Map(), draft:"", stream:null, read:null,
       inbox:[], statusVersion:0, permissionVersion:0, revision:0, doneUntil:0
     });
@@ -107,14 +110,15 @@
     view.state.textContent = labels[phase] || labels.sleeping;
     if (!desktop) return;
     view.protocol.hidden = s.protocol !== "turn";
-    view.permission.hidden = !active;
-    view.permission.textContent = s.permission === "full" ? "⚠ 完全权限" : "逐条确认";
-    view.permission.title = s.permission === "full"
-      ? "当前完全权限（改文件、跑命令不再询问），点击切回逐条确认"
-      : "当前逐条确认，点击可切换为完全权限";
-    view.permission.setAttribute("aria-label", name + " · " + view.permission.textContent);
-    view.permission.setAttribute("aria-checked", String(s.permission === "full"));
-    view.permission.setAttribute("aria-disabled", String(!!s.changingPermission));
+    const fullPermission = s.permission === "full";
+    view.form.dataset.permission = s.permission;
+    view.permissionLabel.textContent = s.changingPermission ? "切换中…" : fullPermission ? "完全权限：开" : "完全权限：关";
+    view.permission.title = fullPermission
+      ? "完全权限已开：改文件、跑命令不再询问。点击关闭"
+      : "完全权限已关：改文件、跑命令前会先问你。点击开启";
+    view.permission.setAttribute("aria-checked", String(fullPermission));
+    view.permission.setAttribute("aria-disabled", String(!!(s.changingPermission || s.changingModel)));
+    paintModel(view, active);
     view.form.hidden = !active;
     const {target, text} = route(s);
     const running = busy(target);
@@ -128,7 +132,7 @@
     view.input.title = full;
     view.send.textContent = running ? "排进下一条" : "发送";
     view.send.title = running ? "等本轮回应完再发（Enter）" : "发送（Enter）";
-    view.send.disabled = !text || !!s.sending || !!target.sending;
+    view.send.disabled = !text || !!(s.sending || target.sending || target.changingModel);
     view.interrupt.hidden = !running || !text;
     view.interrupt.disabled = view.send.disabled;
     view.stop.hidden = !busy(s);
@@ -186,12 +190,16 @@
       view.protocol.dataset.hint = turnHint;
       view.protocol.setAttribute("aria-label", "回合模式：" + turnHint);
       view.protocol.tabIndex = 0;
-      view.permission = button("逐条确认", () => askPermission(s), "harness-permission");
+      view.model = button("", () => toggleModelPicker(view), "harness-model");
+      view.model.setAttribute("aria-haspopup", "listbox");
+      view.model.setAttribute("aria-expanded", "false");
+      view.modelLabel = el("span", "harness-model-label");
+      const chevron = el("span", "", "▾");
+      chevron.setAttribute("aria-hidden", "true");
+      view.model.append(view.modelLabel, chevron);
       view.end = button("结束会话", () => stop(s), "harness-end");
       view.end.title = "结束这个成员的进程、释放内存；再发消息会自动继续上次对话";
-      view.permission.setAttribute("role", "switch");
-      view.permission.setAttribute("aria-haspopup", "dialog");
-      tools.append(view.protocol, view.permission, view.end);
+      tools.append(view.model, view.protocol, view.end);
       view.empty = el("div", "harness-empty");
       view.emptyTitle = el("strong");
       view.emptyWelcome = el("p", "harness-welcome", "想先和谁开工？直接写需求，或用 @ 点名 (ง •̀_•́)ง");
@@ -203,6 +211,13 @@
       view.log.setAttribute("aria-label", member(s.agent).label + " 对话记录");
       view.log.append(view.empty, view.unavailable);
       view.form = el("form", "harness-compose");
+      view.permission = button("", () => askPermission(s, view.permission), "harness-permission");
+      view.permission.setAttribute("role", "switch");
+      view.permission.setAttribute("aria-label", member(s.agent).label + " 的完全权限");
+      const track = el("span", "harness-permission-track");
+      track.setAttribute("aria-hidden", "true");
+      view.permissionLabel = el("span");
+      view.permission.append(track, view.permissionLabel);
       view.input = el("textarea");
       view.input.rows = 1;
       view.input.setAttribute("aria-label", "给 " + member(s.agent).label + " 发消息");
@@ -229,7 +244,7 @@
       view.stop.title = "中止本轮回应，会话保留";
       const actions = el("div", "harness-actions");
       actions.append(view.stop, view.interrupt, view.send);
-      view.form.append(view.input, actions);
+      view.form.append(view.input, view.permission, actions);
       view.form.onsubmit = event => { event.preventDefault(); send(s); };
       panel.append(view.log, view.form);
     }
@@ -316,6 +331,8 @@
       showLatest(chosen);
     }
     chosen.zoom.hidden = !focused;
+    if (modelPicker && (modelPicker.view.compact !== gridVisible ||
+        !modelPicker.view.model.getClientRects().length)) closeModelPicker();
     if (!gridVisible) return;
     if (!boardSelection) boardSelection = members.find(item => item.agent === (selection || commanderId))?.agent || members[0].agent;
     renderPeople($("harness-board-people"), true);
@@ -387,7 +404,7 @@
 
   async function send(source, interrupt = false) {
     const {target, text} = route(source);
-    if (!text || source.sending || target.sending) return;
+    if (!text || source.sending || target.sending || target.changingModel) return;
     if (!writable(target)) return report(new Error("此项目未配置这个成员的对话。"));
     const draft = source.draft;
     const mode = interrupt ? "interrupt" : busy(target) ? "queue" : "send";
@@ -443,28 +460,33 @@
     }
   }
 
-  function askPermission(s) {
-    if (!writable(s) || s.changingPermission) return;
+  function askPermission(s, opener) {
+    if (!writable(s) || s.changingPermission || s.changingModel) return;
     if (s.permission === "full") {
       setPermission(s, "ask");
       return;
     }
-    modal = {s, opener:document.activeElement};
-    $("harness-permission-title").textContent = "给 " + member(s.agent).label + " 完全权限？";
+    const name = member(s.agent).label;
+    modal = {s, opener};
+    $("harness-permission-title").textContent = `开启 ${name} 的完全权限？`;
+    $("harness-permission-member").textContent = name;
     permissionDialog.showModal();
   }
 
   async function setPermission(s, permission) {
-    if (!writable(s) || s.changingPermission || s.permission === permission) return;
+    if (!writable(s) || s.changingPermission || s.changingModel || s.permission === permission) return;
     s.changingPermission = true;
     s.permissionVersion++;
     paintSession(s);
     try {
       const statusVersion = s.statusVersion;
+      expectRestart(s);
       const result = await rpc(s, "harness.set_permission", {permission});
+      if (!result?.restarted) s.restartExit = false;
       if (!current(s)) return;
       s.permission = permission;
-      if (result?.restarted && s.statusVersion === statusVersion) s.state = "starting";
+      if (result?.restarted && s.statusVersion === statusVersion) activity(s, "starting");
+      if (permission === "ask") showToast(`${member(s.agent).label} 已关闭完全权限，之后改文件、跑命令前会先问你`);
       void refresh();
     } catch (error) {
       if (current(s)) report(error);
@@ -486,6 +508,328 @@
     modal = null;
     if (opener?.isConnected && !opener.disabled) opener.focus({preventScroll:true});
   });
+
+  function paintModel(view, active) {
+    const {s} = view;
+    const name = s.model ?? s.selected ?? "默认模型";
+    const source = s.model ? "会话实报" : s.selected
+      ? s.selected !== s.defaultModel ? "项目选择" : "本机默认"
+      : "CLI 自带默认";
+    view.model.hidden = !active;
+    view.modelLabel.textContent = s.changingModel ? "切换中…" : name;
+    view.model.title = name + " · " + source;
+    view.model.setAttribute("aria-disabled", String(!!(s.changingModel || s.changingPermission)));
+    view.model.toggleAttribute("data-override", s.selected !== s.defaultModel);
+    const restore = view.nodes.get(s.recovery)?.querySelector("button");
+    if (restore) {
+      restore.hidden = s.selected !== s.recovery.model;
+      restore.disabled = !active || busy(s) || !!(s.changingModel || s.changingPermission);
+    }
+  }
+
+  function closeModelPicker(restoreFocus = false) {
+    if (!modelPicker) return;
+    const {view, popup} = modelPicker;
+    modelPicker = null;
+    popup.remove();
+    view.model.setAttribute("aria-expanded", "false");
+    view.model.removeAttribute("aria-controls");
+    if (restoreFocus) view.model.focus({preventScroll:true});
+  }
+
+  function placeModelPicker(picker) {
+    const {view, popup} = picker;
+    if (!view.model.getClientRects().length) {
+      closeModelPicker();
+      return;
+    }
+    const rect = view.model.getBoundingClientRect();
+    const gap = 8, margin = 12;
+    const below = rect.bottom + gap;
+    const above = rect.top - gap - popup.offsetHeight;
+    const top = below + popup.offsetHeight <= innerHeight - margin || above < margin ? below : above;
+    popup.style.top = Math.max(margin, Math.min(top, innerHeight - popup.offsetHeight - margin)) + "px";
+    popup.style.left = Math.max(margin, Math.min(rect.left, innerWidth - popup.offsetWidth - margin)) + "px";
+  }
+
+  function modelNameError(model) {
+    return model !== null && !/^[A-Za-z0-9._:/@-]{1,200}$/.test(model)
+      ? "模型名须为 1–200 个字符，可用字母、数字和 . _ : / @ -" : "";
+  }
+
+  async function saveDefaultModel(cli, model) {
+    const problem = modelNameError(model);
+    if (problem) throw new Error(problem);
+    await call("harness.set_default_model", {cli, model});
+    if (refreshPromise) await refreshPromise;
+    await refresh();
+  }
+
+  function pickerError(picker, message = "") {
+    picker.error.textContent = message;
+    picker.error.hidden = !message;
+    placeModelPicker(picker);
+  }
+
+  function renderPickerActions(picker) {
+    const {info, options, index, actions} = picker;
+    const candidate = options[index]?.id ?? info.selected ?? info.current;
+    actions.replaceChildren();
+    const save = model => async () => {
+      if (picker.saving) return;
+      picker.saving = true;
+      for (const control of actions.children) control.disabled = true;
+      pickerError(picker);
+      try {
+        await saveDefaultModel(info.cli, model);
+        if (modelPicker === picker) {
+          picker.info = await rpc(picker.view.s, "harness.models");
+          if (modelPicker !== picker) return;
+          renderModelOptions(picker);
+          picker.input.focus({preventScroll:true});
+          showToast(model ? "已设为 " + cliNames[info.cli] + " 默认" : "已恢复 CLI 自带默认");
+        }
+      } catch (error) {
+        if (modelPicker === picker) {
+          pickerError(picker, error.message);
+          for (const control of actions.children) control.disabled = false;
+        }
+      } finally {
+        picker.saving = false;
+      }
+    };
+    if (candidate && candidate !== info.default) {
+      actions.append(button(`设为 ${cliNames[info.cli]} 默认`, save(candidate)));
+    }
+    if (info.override !== null) actions.append(button("跟随默认", () => requestModel(picker, null)));
+    if (info.default !== null) actions.append(button("恢复 CLI 自带默认", save(null), "harness-model-reset"));
+    actions.hidden = !actions.childElementCount;
+  }
+
+  function highlightModel(picker, index) {
+    picker.index = index;
+    const active = picker.list.children[index];
+    for (const option of picker.list.children) option.toggleAttribute("data-active", option === active);
+    if (active) {
+      picker.input.setAttribute("aria-activedescendant", active.id);
+      active.scrollIntoView({block:"nearest"});
+    } else picker.input.removeAttribute("aria-activedescendant");
+    renderPickerActions(picker);
+  }
+
+  function renderModelOptions(picker) {
+    const {info, input, list} = picker;
+    const typed = input.value.trim();
+    const query = typed.toLowerCase();
+    const options = info.options.slice();
+    for (const id of [info.current, info.selected, info.default]) {
+      if (id && !options.some(option => option.id === id)) options.push({id, label:id});
+    }
+    picker.options = options.filter(({id, label}) =>
+      id.toLowerCase().includes(query) || label.toLowerCase().includes(query));
+    if (typed && !options.some(option => option.id === typed)) {
+      picker.options.push({id:typed, label:`使用自定义模型「${typed}」`});
+    }
+    list.replaceChildren();
+    picker.options.forEach(({id, label, source}, index) => {
+      const option = el("div", "harness-model-option");
+      option.setAttribute("role", "option");
+      const currentModel = id === info.current;
+      option.setAttribute("aria-selected", String(currentModel));
+      option.id = list.id + "-" + index;
+      option.append(el("span", "harness-model-check", currentModel ? "✓" : ""),
+        el("span", "harness-model-option-name", label));
+      option.title = id;
+      if (id === info.default) option.append(el("span", "harness-model-tag", "默认"));
+      if (source === "cli" || source === "recent") option.append(el("span", "harness-model-tag", modelSources[source]));
+      option.onclick = () => requestModel(picker, id);
+      list.append(option);
+    });
+    picker.empty.hidden = !!picker.options.length;
+    highlightModel(picker, -1);
+    placeModelPicker(picker);
+  }
+
+  async function toggleModelPicker(view) {
+    const {s, model} = view;
+    if (!writable(s) || s.changingModel || s.changingPermission) return;
+    if (modelPicker?.view === view) { closeModelPicker(true); return; }
+    closeModelPicker();
+    const popup = el("div", "harness-model-pop");
+    const input = el("input", "harness-model-search");
+    const list = el("div", "harness-model-list");
+    const empty = el("p", "harness-model-message", "正在读取模型…");
+    const actions = el("div", "harness-model-actions");
+    const confirm = el("section", "harness-model-confirm");
+    const error = el("p", "harness-model-message harness-error");
+    const picker = {view, popup, input, list, empty, actions, confirm, error, index:-1, options:[]};
+    modelPicker = picker;
+    list.id = "harness-model-options";
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", member(s.agent).label + " 的模型");
+    input.placeholder = "搜索或输入任意模型名…";
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-label", input.placeholder);
+    input.setAttribute("aria-controls", list.id);
+    input.setAttribute("aria-expanded", "true");
+    input.setAttribute("aria-autocomplete", "list");
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    model.setAttribute("aria-expanded", "true");
+    model.setAttribute("aria-controls", list.id);
+    actions.hidden = confirm.hidden = error.hidden = true;
+    empty.setAttribute("role", "status");
+    error.setAttribute("role", "alert");
+    popup.append(input, list, empty, actions, confirm, error);
+    document.body.append(popup);
+    placeModelPicker(picker);
+    input.focus({preventScroll:true});
+    input.oninput = () => {
+      if (!picker.info || picker.saving) return;
+      confirm.hidden = true;
+      pickerError(picker);
+      renderModelOptions(picker);
+    };
+    input.onkeydown = event => {
+      if (event.isComposing || event.keyCode === 229 || !picker.options.length || picker.saving) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const length = picker.options.length;
+        highlightModel(picker, picker.index < 0 ? (step > 0 ? 0 : length - 1) : (picker.index + step + length) % length);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        const choice = picker.options[picker.index] ||
+          picker.options.find(option => option.id === input.value.trim()) || picker.options[0];
+        requestModel(picker, choice.id);
+      }
+    };
+    try {
+      picker.info = await rpc(s, "harness.models");
+      if (modelPicker !== picker) return;
+      empty.textContent = "暂无候选模型，可以输入模型名。";
+      renderModelOptions(picker);
+    } catch (error) {
+      if (modelPicker !== picker) return;
+      empty.hidden = true;
+      pickerError(picker, error.message + "。请重新打开模型列表。");
+    }
+  }
+
+  function requestModel(picker, model) {
+    const {view, info, confirm, input} = picker;
+    const {s} = view;
+    if (picker.saving || !writable(s) || s.changingModel || s.changingPermission) return;
+    pickerError(picker, modelNameError(model));
+    if (!picker.error.hidden) return;
+    if (model === info.override && (s.model ?? s.selected) === info.selected) {
+      closeModelPicker(true);
+      return;
+    }
+    const apply = () => {
+      closeModelPicker(true);
+      void setModel(s, model);
+    };
+    if (!busy(s)) { apply(); return; }
+    const next = model ?? info.default ?? "CLI 自带默认";
+    confirm.hidden = false;
+    const cancel = button("暂不切换", () => {
+      confirm.hidden = true;
+      placeModelPicker(picker);
+      input.focus({preventScroll:true});
+    });
+    const controls = el("div", "harness-model-actions");
+    controls.append(cancel, button("中止并切换", apply, "harness-model-interrupt"));
+    confirm.replaceChildren(el("p", "", `${member(s.agent).label} 正在处理这一轮，现在换成 ${next} 会先中止这一轮再重启。`), controls);
+    placeModelPicker(picker);
+    cancel.focus({preventScroll:true});
+  }
+
+  // 换模型、切权限会先停掉旧进程再续接：旧进程那次正常退出是预期内的，
+  // 不能把状态翻成「会话已结束」，也不追加那条提示。
+  function expectRestart(s) {
+    const phase = status(s);
+    s.restartExit = phase !== "sleeping" && phase !== "exited";
+  }
+
+  async function setModel(s, model) {
+    if (!writable(s) || s.changingModel || s.changingPermission) return;
+    const phase = status(s);
+    const version = s.statusVersion;
+    s.changingModel = true;
+    s.modelVersion++;
+    s.modelFailure = null;
+    afterEvents(s);
+    try {
+      expectRestart(s);
+      const result = await rpc(s, "harness.set_model", {model});
+      if (!result?.restarted) s.restartExit = false;
+      if (!current(s)) return;
+      s.selected = result.selected;
+      if (s.recovery?.model !== s.selected) forgetModelRecovery(s);
+      const name = member(s.agent).label;
+      const next = result.selected ?? "CLI 自带默认";
+      if (result.restarted) {
+        if (s.statusVersion === version) activity(s, "starting");
+        append(s, {kind:"note", text:`已换成 ${next}，正在接着上次对话`});
+      } else if (phase === "sleeping" || phase === "exited") {
+        showToast(`${name} 下次发消息时会用 ${next}`);
+      }
+    } catch (error) {
+      if (current(s)) report(error);
+    } finally {
+      s.modelVersion++;
+      s.changingModel = false;
+      if (current(s)) {
+        afterEvents(s);
+        if (refreshPromise) await refreshPromise;
+        await refresh();
+      }
+    }
+  }
+
+  document.addEventListener("pointerdown", event => {
+    if (modelPicker && !modelPicker.popup.contains(event.target) &&
+        !modelPicker.view.model.contains(event.target)) closeModelPicker();
+  });
+  document.addEventListener("focusin", event => {
+    if (modelPicker && !modelPicker.popup.contains(event.target) &&
+        event.target !== modelPicker.view.model) closeModelPicker();
+  });
+  document.addEventListener("keydown", event => {
+    if (!modelPicker || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeModelPicker(true);
+  }, true);
+  const repositionModelPicker = () => { if (modelPicker) placeModelPicker(modelPicker); };
+  window.addEventListener("resize", repositionModelPicker);
+  window.addEventListener("scroll", repositionModelPicker, true);
+
+  function forgetModelRecovery(s) {
+    if (!s.recovery) return;
+    for (const view of s.views.values()) {
+      const restore = view.nodes.get(s.recovery)?.querySelector("button");
+      if (restore) restore.hidden = true;
+    }
+    s.recovery = null;
+  }
+
+  async function checkModelFailure(s) {
+    const failure = s.modelFailure;
+    if (!failure || failure.checked || s.changingModel || !writable(s)) return;
+    failure.checked = true;
+    try {
+      const {previous, selected} = await rpc(s, "harness.models");
+      if (!current(s) || s.modelFailure !== failure || !previous || previous === selected) return;
+      if (s.recovery?.model === selected && s.recovery?.previous === previous) return;
+      forgetModelRecovery(s);
+      s.recovery = append(s, {kind:"model-failure", model:selected, previous});
+      paintSession(s);
+    } catch (error) {
+      if (current(s) && s.modelFailure === failure) report(error);
+    }
+  }
 
   function blockText(value) {
     if (typeof value === "string") return value;
@@ -791,6 +1135,16 @@
         );
         break;
       }
+      case "model-failure": {
+        const model = entry.model ?? "CLI 自带默认";
+        node = el("div", "harness-note harness-error");
+        const restore = button(`恢复为 ${entry.previous}`, () => {
+          if (s.recovery === entry && s.selected === entry.model && !busy(s)) void setModel(s, entry.previous);
+        });
+        restore.hidden = s.recovery !== entry;
+        node.append(el("p", "", `无法用「${model}」启动 ${member(s.agent).label}，模型名可能不对，或者当前账号没有权限。`), restore);
+        break;
+      }
       default:
         node = el("p", "harness-note" + (entry.error ? " harness-error" : ""), entry.text);
     }
@@ -812,6 +1166,9 @@
   }
 
   function append(s, entry) {
+    // CLI 常把同一条报错连发几遍（error 事件 + 回合结果），紧挨着重复的只留一条
+    const last = s.entries[s.entries.length - 1];
+    if (entry.error && last?.error && last.text === entry.text) return last;
     s.entries.push(entry);
     for (const view of s.views.values()) {
       const follow = nearBottom(view.log);
@@ -861,6 +1218,7 @@
     if (next === "responding" && s.state !== "responding" && s.state !== "awaiting_approval") s.since = Date.now();
     else if (!["responding","awaiting_approval"].includes(next)) s.since = 0;
     if (next !== "exited") s.exitCode = 0;
+    if (next === "sleeping" || next === "exited" || next === "starting") s.model = null;
     s.state = next;
     s.statusVersion++;
   }
@@ -898,9 +1256,11 @@
         break;
       case "ready":
       case "init":
+        if (event.model) s.model = event.model;
         if (s.state !== "responding" && s.state !== "awaiting_approval") activity(s, "ready");
         break;
       case "user":
+        s.modelFailure = null;
         endStream(s, true);
         s.read = null;
         append(s, {kind:"user", text:event.text || ""});
@@ -963,19 +1323,32 @@
         s.read = null;
         s.tools.clear();
         activity(s, "ready");
+        s.modelFailure = event.is_error ? {} : null;
         if (event.subtype === "interrupted" || event.subtype === "cancelled") append(s, {kind:"note", text:"已打断本轮回应"});
         else if (event.is_error && event.text) append(s, {kind:"note", text:event.text, error:true});
-        else if (live && !event.is_error) {
-          s.doneUntil = Date.now() + 900;
-          setTimeout(updateBays, 920);
+        else if (!event.is_error) {
+          forgetModelRecovery(s);
+          if (live) {
+            s.doneUntil = Date.now() + 900;
+            setTimeout(updateBays, 920);
+          }
         }
         break;
       case "exit":
         endStream(s, true);
+        if (s.restartExit && !event.code) {
+          s.restartExit = false;
+          for (const entry of s.pending.values()) finishDecision(s, entry, {behavior:"cancelled"});
+          break;
+        }
+        s.restartExit = false;
         activity(s, "exited");
         s.exitCode = event.code || 0;
         for (const entry of s.pending.values()) finishDecision(s, entry, {behavior:"cancelled"});
-        if (event.code != null && event.code !== 0) append(s, {kind:"exit", code:event.code});
+        if (event.code != null && event.code !== 0) {
+          append(s, {kind:"exit", code:event.code});
+          s.modelFailure = {};
+        }
         else if (live) append(s, {kind:"note", text:"会话已结束 · 直接发消息会自动继续上次对话"});
         break;
       case "note":
@@ -986,7 +1359,7 @@
   }
 
   function focusDecision(s, entry) {
-    if (document.querySelector("dialog[open]") || document.hidden) return;
+    if (modelPicker || document.querySelector("dialog[open]") || document.hidden) return;
     const active = document.activeElement;
     const views = [...s.views.values()].filter(view => view.panel.isConnected && view.panel.offsetHeight);
     const view = views.find(view => view.panel.contains(active)) ||
@@ -1023,6 +1396,7 @@
 
   function afterEvents(s) {
     paintSession(s);
+    void checkModelFailure(s);
     for (const other of sessions.values()) {
       if (other !== s && other.draft.startsWith("@") && route(other).target === s) paintSession(other);
     }
@@ -1043,6 +1417,7 @@
     s.seq = 0;
     s.entries = [];
     s.stream = s.read = null;
+    s.modelFailure = s.recovery = null;
     s.doneUntil = 0;
     s.pending.clear();
     s.tools.clear();
@@ -1057,14 +1432,18 @@
     s.loading = (async () => {
       const since = s.seq;
       const pendingBefore = s.pending.size;
+      const statusVersion = s.statusVersion, modelVersion = s.modelVersion;
       try {
         const history = await rpc(s, "harness.events", {since});
         if (!current(s)) return;
+        const snapshotFresh = snapshot && !s.inbox.length &&
+          s.statusVersion === statusVersion && s.modelVersion === modelVersion;
         if (history.reset || history.seq < since) clearHistory(s);
         for (const event of history.events || []) accept(s, event, false);
         if (Number.isInteger(history.seq)) s.seq = Math.max(s.seq, history.seq);
-        if (snapshot && !s.inbox.length && Object.hasOwn(labels, snapshot.state)) {
+        if (snapshotFresh && Object.hasOwn(labels, snapshot.state)) {
           activity(s, snapshot.state);
+          s.model = snapshot.model ?? null;
           if (["sleeping","exited"].includes(snapshot.state)) {
             for (const entry of s.pending.values()) finishDecision(s, entry, {behavior:"cancelled"});
           }
@@ -1091,23 +1470,34 @@
     const project = projectId;
     if (!project || !desktop) return Promise.resolve();
     if (refreshPromise) return refreshPromise;
-    const versions = new Map([...sessions.values()].map(s => [s, s.permissionVersion]));
+    const versions = new Map([...sessions.values()].map(s => [s, {
+      permission:s.permissionVersion, model:s.modelVersion, status:s.statusVersion
+    }]));
     refreshPromise = (async () => {
       try {
         const rows = await call("harness.list", {project});
         if (project !== projectId || refreshPromise !== pending) return;
         if (!Array.isArray(rows)) throw new Error("无法读取会话列表");
         roster = new Set(rows.map(row => row.agent));
+        const histories = [];
         for (const row of rows) {
           const s = session(row.agent);
+          const version = versions.get(s) || {permission:0, model:0, status:0};
+          const freshStatus = s.statusVersion === version.status;
           s.protocol = row.protocol;
-          if (!s.changingPermission && s.permissionVersion === (versions.get(s) ?? 0)) {
+          if (!s.changingPermission && s.permissionVersion === version.permission) {
             s.permission = row.permission === "full" ? "full" : "ask";
           }
-          if (Object.hasOwn(labels, row.state)) activity(s, row.state);
+          if (freshStatus && Object.hasOwn(labels, row.state)) activity(s, row.state);
+          if (!s.changingModel && s.modelVersion === version.model) {
+            if (freshStatus) s.model = row.model ?? null;
+            s.selected = row.selected ?? null;
+            s.defaultModel = row.default ?? null;
+          }
+          histories.push([s, freshStatus ? row : null]);
         }
         for (const s of sessions.values()) paintSession(s);
-        const results = await Promise.allSettled(rows.map(row => catchUp(session(row.agent), row)));
+        const results = await Promise.allSettled(histories.map(([s, snapshot]) => catchUp(s, snapshot)));
         if (project !== projectId || refreshPromise !== pending) return;
         const failed = results.find(result => result.status === "rejected");
         if (failed) throw failed.reason;
@@ -1136,6 +1526,7 @@
       refreshPromise = null;
       retryAfter = 0;
       roster = null;
+      closeModelPicker();
       if (permissionDialog.open) permissionDialog.close();
       sessions.clear();
       main.replaceChildren();
@@ -1203,6 +1594,7 @@
 
   window.orchHarness = {
     desktop, sync, signal, showBoard, focusMember,
+    cliNames, modelNameError, saveDefaultModel,
     focusCommander() { focusMember(""); }
   };
 })();
