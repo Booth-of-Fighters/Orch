@@ -1,13 +1,13 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $utf8 = [Text.UTF8Encoding]::new($false)
 
 function Get-OrchPython {
     if ($env:ORCH_PYTHON) {
-        return (Get-Command -Name $env:ORCH_PYTHON -CommandType Application).Source
+        return (Get-Command -Name $env:ORCH_PYTHON -CommandType Application | Select-Object -First 1).Source
     }
 
     $defaultPython = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
-    $launcher = Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue
+    $launcher = Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($launcher) {
         try {
             $executable = & $launcher.Source -3.13 -c 'import sys; print(sys.executable)' 2>$null
@@ -22,7 +22,7 @@ function Get-OrchPython {
     if (Test-Path -LiteralPath $defaultPython -PathType Leaf) {
         return $defaultPython
     }
-    $pythonOnPath = Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue
+    $pythonOnPath = Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($pythonOnPath) {
         return $pythonOnPath.Source
     }
