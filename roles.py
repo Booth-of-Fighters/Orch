@@ -14,8 +14,8 @@ ROLE_KEYS = ("commander", "deputy", "primary", "fallback", "reviewer")
 DEFAULT_ROLES = {"commander": "claude", "deputy": "gemini", "primary": "codex",
                  "fallback": "deepseek", "reviewer": "claude-review"}
 
-_ROLE_LABELS = {"commander": "总指挥", "deputy": "副指挥", "primary": "执行优先",
-                "fallback": "执行后备", "reviewer": "审查"}
+_ROLE_LABELS = {"commander": "总指挥", "deputy": "副指挥", "primary": "执行·优先",
+                "fallback": "执行·后备", "reviewer": "审查"}
 # 角色里存的是 agents.toml 的 agent 名字；换指令文件时按命令名判断。
 _AGENT_CMD = {"claude": "claude", "claude-review": "claude", "codex": "codex",
               "gemini": "agy", "deepseek": "dsh"}

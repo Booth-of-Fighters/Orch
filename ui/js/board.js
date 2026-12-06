@@ -255,7 +255,7 @@ const harnessBoardToggle = $("harness-board-toggle");
 function setHarnessBoard(open) {
   if (open === harnessBoardVisible) return;
   const outgoing = open ? $(boardView === "tasks" ? "threads" : "lanes") : $("harness-board");
-  tabOut(outgoing, null, 180, "none");
+  tabOut(outgoing, null, 130, "none");
   harnessBoardVisible = open;
   window.orchHarness.showBoard(open);
   applyBoardView(true);
@@ -270,7 +270,7 @@ function applyBoardView(harnessChanged = false) {
   $("lanes").hidden = tasks || harnessBoardVisible;
   $("threads").hidden = !tasks || harnessBoardVisible;
   $("harness-board").hidden = !harnessBoardVisible;
-  harnessBoardToggle.textContent = harnessBoardVisible ? "任务栏" : "对话栏";
+  harnessBoardToggle.textContent = "对话栏";
   harnessBoardToggle.title = harnessBoardVisible ? "换回任务泳道（Alt+H）" : "保持立绘不变，把任务泳道换成四栏对话（Alt+H）";
   harnessBoardToggle.setAttribute("aria-pressed", String(harnessBoardVisible));
   document.querySelectorAll("#view-seg button").forEach(b => {

@@ -168,12 +168,18 @@ function loadRolesPage(force) {
     .catch(error => {
       rows.innerHTML = "";
       roleFeedback(error.message || "读取分工失败，请重试");
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "roles-retry";
+      retry.textContent = "重试";
+      retry.onclick = () => loadRolesPage(true);
+      rows.append(retry);
       return null;
     })
     .finally(() => {
       rolesLoading = null;
       rows.setAttribute("aria-busy", "false");
-      apply.disabled = false;
+      apply.disabled = !rolesData;
     });
   return rolesLoading;
 }
@@ -186,6 +192,7 @@ async function applyRoles() {
   const problem = roleFormError(roles);
   if (problem) { roleFeedback(problem); return; }
   const sync = $("roles-sync-lanes").checked;
+  const before = Object.assign({}, rolesData.roles);
   apply.setAttribute("aria-busy", "true");
   apply.disabled = true;
   roleFeedback("");
@@ -197,7 +204,9 @@ async function applyRoles() {
     rolesData.roles = roles;
     rolesData.lanes_follow_roles = sync;
     $("settings-dialog").close();
-    showToast("分工已更新：" + roleAgentLabel(roles.commander) + " 担任总指挥");
+    showToast(before.commander !== roles.commander
+      ? "分工已更新：" + roleAgentLabel(roles.commander) + " 担任总指挥"
+      : "分工已更新（当前总指挥：" + roleAgentLabel(roles.commander) + "）");
     await poll(true);
   } catch (error) {
     roleFeedback(error.message || "保存分工失败，请重试");
@@ -243,7 +252,10 @@ function placeRolePopover(el, anchor) {
 async function openRolePopover(anchor, bay) {
   closeRolePopover(false);
   const loaded = await loadRolesPage();
-  if (!loaded) return;
+  if (!loaded) {
+    showToast("读取分工失败，请确认指挥台仍在运行后重试");
+    return;
+  }
   const roles = Object.assign({}, rolesData.roles);
   const person = rolePerson(bay);
   const current = rolePositionOf(roles, person);
@@ -255,7 +267,7 @@ async function openRolePopover(anchor, bay) {
   el.setAttribute("aria-label", "改派职位");
   el.innerHTML =
     '<h3>' + esc(roleAgentLabel(person)) + ' 的职位</h3>' +
-    '<p class="role-pop-sub">选一个位置。原来占这个位置的人和他互换。</p>' +
+    '<p class="role-pop-sub">' + (current ? "选一个新位置，将与原任成员互换。" : "选一个位置，原任成员将退回普通成员。") + '</p>' +
     '<ul class="role-pop-list">' +
     ROLE_POSITIONS.map(position => {
       const occupant = roles[position.key] || "";
@@ -278,7 +290,9 @@ async function openRolePopover(anchor, bay) {
     for (const option of el.querySelectorAll("[data-position]")) {
       option.setAttribute("aria-pressed", String(option.dataset.position === value));
     }
+    confirm.disabled = value === current;
   };
+  confirm.disabled = selected === current;
   const post = async () => {
     if (confirm.disabled) return;
     const displaced = roles[selected] || "";
@@ -302,7 +316,9 @@ async function openRolePopover(anchor, bay) {
       }
       rolesData.roles = next;
       closeRolePopover(true);
-      showToast("分工已更新：" + roleAgentLabel(next.commander) + " 担任总指挥");
+      showToast(next.commander !== roles.commander
+        ? "分工已更新：" + roleAgentLabel(next.commander) + " 担任总指挥"
+        : "分工已更新：" + roleAgentLabel(person) + " 担任" + ROLE_LABEL[selected]);
       await poll(true);
     } catch (err) {
       error.textContent = err.message || "保存分工失败，请重试";
@@ -354,3 +370,5 @@ function bootRoles() {
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootRoles, {once:true});
 else bootRoles();
+
+$("roles-cancel").addEventListener("click", () => $("settings-dialog").close());

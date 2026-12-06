@@ -89,6 +89,13 @@
   }
 
   const busy = s => ["starting","responding","awaiting_approval"].includes(status(s));
+  const clock = ms => {
+    const t = Math.max(0, Math.floor(ms / 1000));
+    return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
+  };
+  setInterval(() => {
+    for (const s of sessions.values()) if (status(s) === "responding") paintSession(s);
+  }, 1000);
 
   function paint(view) {
     const {s} = view;
@@ -96,11 +103,15 @@
     const active = writable(s);
     view.name.textContent = name;
     view.head.dataset.state = phase;
+    view.head.dataset.exit = s.exitCode ? "bad" : "";
     view.state.textContent = labels[phase] || labels.sleeping;
     if (!desktop) return;
     view.protocol.hidden = s.protocol !== "turn";
     view.permission.hidden = !active;
-    view.permission.textContent = s.permission === "full" ? "完全权限" : "逐条确认";
+    view.permission.textContent = s.permission === "full" ? "⚠ 完全权限" : "逐条确认";
+    view.permission.title = s.permission === "full"
+      ? "当前完全权限（改文件、跑命令不再询问），点击切回逐条确认"
+      : "当前逐条确认，点击可切换为完全权限";
     view.permission.setAttribute("aria-label", name + " · " + view.permission.textContent);
     view.permission.setAttribute("aria-checked", String(s.permission === "full"));
     view.permission.setAttribute("aria-disabled", String(!!s.changingPermission));
@@ -108,16 +119,25 @@
     const {target, text} = route(s);
     const running = busy(target);
     const recipient = member(target.agent).label;
-    view.input.placeholder = running
-      ? recipient + " 正在处理，可以接着写，发送时会排进下一条"
+    const full = running
+      ? status(target) === "awaiting_approval"
+        ? "先处理上面的确认卡；也可以接着写，发送时会排进下一条"
+        : recipient + " 正在处理，可以接着写，发送时会排进下一条"
       : "给 " + recipient + " 下达指令（Enter 发送，Shift+Enter 换行）";
-    view.input.title = view.input.placeholder;
+    view.input.placeholder = view.compact ? "给 " + recipient + " 发消息…" : full;
+    view.input.title = full;
     view.send.textContent = running ? "排进下一条" : "发送";
+    view.send.title = running ? "等本轮回应完再发（Enter）" : "发送（Enter）";
     view.send.disabled = !text || !!s.sending || !!target.sending;
-    view.interrupt.hidden = !running;
+    view.interrupt.hidden = !running || !text;
     view.interrupt.disabled = view.send.disabled;
-    view.stop.hidden = !busy(s) && phase !== "ready";
+    view.stop.hidden = !busy(s);
     view.stop.disabled = !!s.stopping;
+    view.end.hidden = !active || phase !== "ready";
+    view.end.disabled = !!s.ending;
+    view.state.textContent = phase === "responding" && s.since
+      ? labels.responding + " · " + clock(Date.now() - s.since)
+      : phase === "exited" && s.exitCode ? "会话中断" : labels[phase] || labels.sleeping;
     view.empty.hidden = s.entries.length > 0 || !active;
     view.emptyTitle.textContent = name + " 待命中";
     view.emptyWelcome.hidden = view.compact || s.agent !== commanderId || phase !== "sleeping";
@@ -137,8 +157,14 @@
     if (!view.log || !view.panel.isConnected || !view.log.clientHeight) return;
     const pending = [...view.s.pending.values()].pop();
     const card = pending && view.nodes.get(pending);
-    if (card) view.log.scrollTop += card.getBoundingClientRect().top - view.log.getBoundingClientRect().top - 8;
+    if (card) revealCard(view.log, card);
     else view.log.scrollTop = view.log.scrollHeight;
+  }
+
+  // 确认卡比可视区高时对齐底部：按钮比标题更要紧
+  function revealCard(log, card) {
+    const box = log.getBoundingClientRect(), rect = card.getBoundingClientRect();
+    log.scrollTop += rect.height > box.height - 16 ? rect.bottom - box.bottom + 8 : rect.top - box.top - 8;
   }
 
   function makeView(s, compact) {
@@ -157,12 +183,15 @@
     const view = {s, compact, panel, head, name:heading, state:stateText, nodes:new Map()};
     if (desktop) {
       view.protocol = el("span", "harness-protocol", "回合模式");
-      view.protocol.title = turnHint;
+      view.protocol.dataset.hint = turnHint;
+      view.protocol.setAttribute("aria-label", "回合模式：" + turnHint);
       view.protocol.tabIndex = 0;
       view.permission = button("逐条确认", () => askPermission(s), "harness-permission");
+      view.end = button("结束会话", () => stop(s), "harness-end");
+      view.end.title = "结束这个成员的进程、释放内存；再发消息会自动继续上次对话";
       view.permission.setAttribute("role", "switch");
       view.permission.setAttribute("aria-haspopup", "dialog");
-      tools.append(view.protocol, view.permission);
+      tools.append(view.protocol, view.permission, view.end);
       view.empty = el("div", "harness-empty");
       view.emptyTitle = el("strong");
       view.emptyWelcome = el("p", "harness-welcome", "想先和谁开工？直接写需求，或用 @ 点名 (ง •̀_•́)ง");
@@ -192,12 +221,14 @@
         event.preventDefault();
         send(s);
       };
-      view.send = button("发送", null, "btn-primary");
+      view.send = button("发送", null, compact ? "harness-send" : "btn-primary");
       view.send.type = "submit";
       view.interrupt = button("打断并改口", () => send(s, true));
-      view.stop = button("停止", () => stop(s), "danger");
+      view.interrupt.title = "中止当前回应，立刻改发这段指令";
+      view.stop = button("停止", () => interrupt(s), "danger");
+      view.stop.title = "中止本轮回应，会话保留";
       const actions = el("div", "harness-actions");
-      actions.append(view.interrupt, view.stop, view.send);
+      actions.append(view.stop, view.interrupt, view.send);
       view.form.append(view.input, actions);
       view.form.onsubmit = event => { event.preventDefault(); send(s); };
       panel.append(view.log, view.form);
@@ -226,10 +257,21 @@
 
   function renderPeople(container, board) {
     const group = members.map(item => ({...member(item.agent), id:item.agent}));
-    if (!board) group.unshift({id:"", agent:commanderId, label:"总指挥 · " + member(commanderId).label});
+    if (!board) {
+      const lead = group.findIndex(item => item.agent === commanderId);
+      if (lead >= 0) {
+        const [chief] = group.splice(lead, 1);
+        group.unshift({...chief, id:"", label:chief.label + " · 总指挥"});
+      }
+    }
     const existing = [...container.children];
     group.forEach(({agent,id,label,initials,portrait}, index) => {
       let chip = existing[index];
+      const key = id + ":" + agent;
+      if (chip && chip.dataset.key !== key) {
+        chip.remove();
+        chip = null;
+      }
       if (!chip) {
         chip = button("", () => {
           if (board) {
@@ -250,10 +292,11 @@
           chip.append(avatar);
         }
         chip.append(el("span"));
-        container.append(chip);
+        chip.dataset.key = key;
+        container.insertBefore(chip, container.children[index] || null);
       }
       chip.lastChild.textContent = label;
-      chip.setAttribute("aria-pressed", String((board ? boardSelection : selection) === id));
+      chip.setAttribute("aria-pressed", String(board ? boardSelection === id : (selection || commanderId) === agent));
       chip.dataset.waiting = String(status(session(agent)) === "awaiting_approval");
     });
   }
@@ -267,6 +310,7 @@
     }
     chosen.zoom.hidden = !focused;
     root.classList.toggle("is-focused", focused);
+    root.hidden = boardOpen && !focused;
     if (!boardOpen) return;
     if (!boardSelection) boardSelection = members.find(item => item.agent === (selection || commanderId))?.agent || members[0].agent;
     renderPeople($("harness-board-people"), true);
@@ -336,9 +380,23 @@
     }
   }
 
-  async function stop(s) {
+  async function interrupt(s) {
     if (!writable(s) || s.stopping) return;
     s.stopping = true;
+    paintSession(s);
+    try {
+      await rpc(s, "harness.interrupt");
+    } catch (error) {
+      if (current(s)) report(error);
+    } finally {
+      s.stopping = false;
+      paintSession(s);
+    }
+  }
+
+  async function stop(s) {
+    if (!writable(s) || s.ending) return;
+    s.ending = true;
     paintSession(s);
     try {
       await rpc(s, "harness.stop");
@@ -346,7 +404,7 @@
     } catch (error) {
       if (current(s)) report(error);
     } finally {
-      s.stopping = false;
+      s.ending = false;
       paintSession(s);
     }
   }
@@ -500,6 +558,10 @@
     typed.type = "text";
     typed.placeholder = "其他（自己写）";
     typed.setAttribute("aria-label", "自由填写");
+    if (!multiple) {
+      typed.oninput = () => { if (typed.value.trim()) controls.forEach(control => { control.checked = false; }); };
+      controls.forEach(control => control.addEventListener("change", () => { typed.value = ""; }));
+    }
     field.append(typed);
     return {field, question, controls, typed, multiple};
   }
@@ -560,10 +622,11 @@
     reason.setAttribute("aria-label", "拒绝理由");
     reason.placeholder = "可选：告诉它为什么拒绝，例如「先别跑测试」";
     actions.append(
-      button("拒绝", () => decide(s, entry, "deny", {message:reason.value.trim()}), "danger"),
-      button("允许一次", () => decide(s, entry, "allow_once")),
-      button("允许这次对话", () => decide(s, entry, "allow_session"))
+      button("拒绝", () => decide(s, entry, "deny", {message:reason.value.trim()}), "danger harness-deny"),
+      button("允许一次", () => decide(s, entry, "allow_once"), "harness-allow-once"),
+      button("允许这次对话", () => decide(s, entry, "allow_session"), "harness-allow-session")
     );
+    actions.lastChild.title = "这次对话里同类操作自动放行；会话重启或休眠后清空";
     card.append(reason, actions);
     return card;
   }
@@ -600,8 +663,7 @@
       if (!current(s)) return;
       if (!/^tasks\/[^/\\]+\.md$/u.test(result?.path)) throw new Error("运行时未返回派活单路径");
       entry.task = result.path;
-      showToast("已写入 " + entry.task + " · ");
-      $("toast").append(button("派出", () => dispatchTask(s, entry)));
+      showToast("已写入 " + entry.task, {action:"派出", onAction:() => dispatchTask(s, entry), duration:8000});
     } catch (error) {
       if (current(s)) report(error);
     } finally {
@@ -674,12 +736,19 @@
         }
         break;
       }
-      case "exit":
+      case "exit": {
         node = el("div", "harness-note harness-error");
         node.append(el("p", "", member(s.agent).label + " 会话中断（退出码 " + entry.code +
           "）。常见原因是代理或登录过期。先点「重启会话」；还不行就点「在外部终端打开」看原始输出。"));
+        const restart = button("重启会话", async () => {
+          restart.disabled = true;
+          restart.textContent = "正在重启…";
+          await resume(s);
+          restart.disabled = false;
+          restart.textContent = "重启会话";
+        });
         node.append(
-          button("重启会话", () => resume(s)),
+          restart,
           button("在外部终端打开", async () => {
             if (!writable(s)) return;
             try { await host.openTerminal(s.project, s.agent); }
@@ -687,6 +756,7 @@
           })
         );
         break;
+      }
       default:
         node = el("p", "harness-note" + (entry.error ? " harness-error" : ""), entry.text);
     }
@@ -754,6 +824,9 @@
   }
 
   function activity(s, next) {
+    if (next === "responding" && s.state !== "responding" && s.state !== "awaiting_approval") s.since = Date.now();
+    else if (!["responding","awaiting_approval"].includes(next)) s.since = 0;
+    if (next !== "exited") s.exitCode = 0;
     s.state = next;
     s.statusVersion++;
   }
@@ -856,7 +929,7 @@
         s.read = null;
         s.tools.clear();
         activity(s, "ready");
-        if (event.subtype === "interrupted" || event.subtype === "cancelled") append(s, {kind:"note", text:"已打断"});
+        if (event.subtype === "interrupted" || event.subtype === "cancelled") append(s, {kind:"note", text:"已打断本轮回应"});
         else if (event.is_error && event.text) append(s, {kind:"note", text:event.text, error:true});
         else if (live && !event.is_error) {
           s.doneUntil = Date.now() + 900;
@@ -866,8 +939,10 @@
       case "exit":
         endStream(s, true);
         activity(s, "exited");
+        s.exitCode = event.code || 0;
         for (const entry of s.pending.values()) finishDecision(s, entry, {behavior:"cancelled"});
         if (event.code != null && event.code !== 0) append(s, {kind:"exit", code:event.code});
+        else if (live) append(s, {kind:"note", text:"会话已结束 · 直接发消息会自动继续上次对话"});
         break;
       case "note":
       case "error":
@@ -884,7 +959,7 @@
       views.find(view => !view.compact) || views[0];
     if (!view) return;
     const node = view.nodes.get(entry);
-    view.log.scrollTop += node.getBoundingClientRect().top - view.log.getBoundingClientRect().top - 8;
+    revealCard(view.log, node);
     node.focus({preventScroll:true});
   }
 

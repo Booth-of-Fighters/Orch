@@ -168,7 +168,7 @@ class RolesPostTest(ServerBase):
         self.assertIn("总指挥", data["error"])
         code, data = self.post("/api/roles", {"project": self.pid, "roles": self.roles(primary="")})
         self.assertEqual(code, 400)
-        self.assertIn("执行优先", data["error"])
+        self.assertIn("执行·优先", data["error"])
         code, data = self.post("/api/roles", {"project": self.pid, "roles": ["claude"]})
         self.assertEqual(code, 400)
         self.assertIn("roles", data["error"])

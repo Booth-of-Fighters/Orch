@@ -218,12 +218,23 @@ function shortPath(path) {
   if (parts.length <= 3) return s;
   return "…\\" + parts.slice(-2).join("\\");
 }
-function showToast(text) {
+function showToast(text, options = {}) {
   const box = $("toast");
   box.textContent = text;
+  const duration = options.duration || (options.action ? 6000 : 2400);
+  const hide = () => { toastTimer = setTimeout(() => box.classList.remove("show"), duration); };
+  if (options.action) {
+    const act = document.createElement("button");
+    act.type = "button";
+    act.textContent = options.action;
+    act.onclick = () => { box.classList.remove("show"); options.onAction?.(); };
+    box.append(act);
+  }
+  box.onmouseenter = options.action ? () => clearTimeout(toastTimer) : null;
+  box.onmouseleave = options.action ? hide : null;
   box.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => box.classList.remove("show"), 2400);
+  hide();
 }
 function parseBadDetail(detail) {
   const s = String(detail || "配置格式有误").replace(/^agents\.toml\s*格式有误[：:]\s*/, "");
@@ -397,7 +408,8 @@ function applyCollapsed(save) {
   $("flow-fold").classList.toggle("collapsed", collapsed);
   $("flow-fold").inert = collapsed;
   $("collapse").textContent = collapsed ? "展开" : "收起";
-  $("flow-toggle").hidden = !collapsed;
+  // 折叠后由对话区上方的「协作流转」胶囊负责展开，播报条上不再放第二个「展开」
+  $("flow-toggle").hidden = true;
   $("flow-toggle").textContent = "展开";
   if (save) lsSet("orch.collapsed", collapsed ? "1" : "0");
   invalidateOptics();
@@ -416,7 +428,7 @@ $("collapse").onclick = () => {
   const focused = document.activeElement === $("collapse");
   collapsed = true;
   applyCollapsed(true);
-  if (focused) $("flow-toggle").focus();
+  if (focused) $("harness-flow-compact").focus();
 };
 $("flow-toggle").onclick = ev => {
   const focused = document.activeElement === $("flow-toggle");

@@ -439,9 +439,11 @@
     <h2 id="roles-title">成员与分工</h2>
     <p class="roles-desc">把任意成员任命为总指挥、副指挥或执行者。保存后自动更新 agents.toml、分道和项目指令文件里的 orch 段落，不改你手写的内容。</p>
     <div id="roles-rows" class="roles-rows" aria-busy="false"></div>
-    <label class="settings-check roles-sync"><input type="checkbox" id="roles-sync-lanes" checked>分道随分工自动更新</label>
+    <label class="settings-check roles-sync"><input type="checkbox" id="roles-sync-lanes" checked aria-describedby="roles-sync-hint">分道随分工自动更新</label>
+    <p id="roles-sync-hint" class="roles-hint">开启后，复杂 / 简单 / 调研任务的默认接力顺序会随上面的分工自动更新。</p>
     <p id="roles-feedback" class="roles-feedback" role="status" hidden></p>
     <div class="settings-actions">
+      <button id="roles-cancel" type="button">取消</button>
       <button class="btn-primary" id="roles-apply" type="button">应用新分工</button>
     </div>
   </section>
@@ -449,7 +451,7 @@
 
 <dialog id="harness-permission-dialog" class="shatter-dialog" aria-labelledby="harness-permission-title" aria-describedby="harness-permission-copy">
   <h2 id="harness-permission-title" class="card-title"></h2>
-  <p id="harness-permission-copy" class="card-desc">它在这个项目里改文件、跑命令都不再问你，直到你切回「逐条确认」。会话会重启并继续上次对话。</p>
+  <p id="harness-permission-copy" class="card-desc">它在这个项目里改文件、跑命令都不再问你，直到你切回「逐条确认」。会话会重启并继续上次对话。删改文件、命令的后果无法自动撤销；如果它正在回复或等你确认，重启会先中止这一轮。</p>
   <div class="settings-actions">
     <button id="harness-permission-cancel" type="button" autofocus>取消</button>
     <button id="harness-permission-confirm" class="btn-primary" type="button">给完全权限</button>

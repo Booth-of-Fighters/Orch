@@ -15,7 +15,7 @@
 
 .settings-page-roles{display:grid;gap:var(--space-3)}
 #settings-form[hidden],.settings-page-roles[hidden]{display:none}
-.roles-desc{margin:0;color:var(--muted);font-size:12px;line-height:1.55}
+.roles-desc{margin:0;color:var(--muted);font-size:13px;line-height:1.55}
 .roles-rows{display:grid;gap:var(--space-2);margin-top:var(--space-1)}
 .roles-row{
   display:grid;grid-template-columns:minmax(88px,auto) minmax(0,1fr);align-items:center;
@@ -29,9 +29,14 @@
 }
 .roles-row select:disabled{color:var(--muted);cursor:default}
 .roles-row select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.roles-sync{min-height:32px;font-size:12px}
-.roles-feedback{margin:0;color:var(--bad);font-size:12px;line-height:1.5}
-#roles-apply{min-height:36px}
+.roles-sync{min-height:32px;font-size:13px}
+.roles-feedback{margin:0;color:var(--bad);font-size:13px;line-height:1.5}
+#roles-apply,#roles-cancel{min-height:36px}
+#roles-cancel{border-color:var(--line-interactive)}
+.roles-hint{margin:calc(var(--space-1) * -1) 0 0;color:var(--muted);font-size:11px}
+.roles-retry{min-height:32px;border-color:var(--line-interactive)}
+.char-role::after{content:"▾";margin-inline-start:4px;opacity:.55}
+.char-role:hover::after{opacity:1}
 #roles-apply[aria-busy="true"]{cursor:wait;opacity:.7}
 
 /* 立绘名牌上的职位标签：可点，但要压过铺满立绘的透明按钮 */

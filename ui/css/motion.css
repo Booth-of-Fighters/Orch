@@ -1,5 +1,5 @@
 .tier-badge{color:var(--accent);border-color:var(--line-interactive)}
-.dialog-card,.palette-card,#history-dialog,#settings-dialog{
+.dialog-card,.palette-card,#history-dialog,#settings-dialog,#harness-permission-dialog{
   background:var(--panel-work);border-color:var(--line-interactive)
 }
 button,select,input[type="checkbox"],input[type="radio"]{accent-color:var(--accent)}
@@ -240,6 +240,8 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
 .lanes{gap:16px}
 .lanes{background:transparent}
 .lane.glass,.threads,.events-panel{background-color:var(--panel-work);backdrop-filter:var(--work-blur)}
+.harness.glass,.harness-board-grid>.harness-session.glass{background-color:var(--panel-work);background-image:none;backdrop-filter:var(--work-blur)}
+.harness-flow-compact.glass{background:var(--panel-atmos);backdrop-filter:var(--glass-blur)}
 .lane.glass{background-image:none}
 .broadcast{background:var(--panel-atmos);backdrop-filter:var(--glass-blur)}
 .topbar{background:var(--panel-atmos)}
@@ -255,4 +257,4 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
 .char-bay[data-install-ready]:is(:hover,:focus-within) .bay-install-hint::after{opacity:1}
 .char-bay[data-install] :is(.char-state,.char-detail,.char-task){display:none}
 /* 弹窗不透明，后面的字不会透出来 */
-.dialog-card,.palette-card,#history-dialog,#settings-dialog{background:var(--overlay)}
+.dialog-card,.palette-card,#history-dialog,#settings-dialog,#harness-permission-dialog{background:var(--overlay)}

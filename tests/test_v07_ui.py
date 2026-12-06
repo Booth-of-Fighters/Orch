@@ -41,7 +41,7 @@ class TestHarnessUi(unittest.TestCase):
         self.src = ui_source()
 
     def test_board_toggle(self):
-        for text in ("对话栏", "任务栏", "保持立绘不变，把任务泳道换成四栏对话（Alt+H）", "换回任务泳道（Alt+H）"):
+        for text in ("对话栏", "保持立绘不变，把任务泳道换成四栏对话（Alt+H）", "换回任务泳道（Alt+H）"):
             self.assertIn(text, self.src)
 
     def test_approval_buttons_order(self):

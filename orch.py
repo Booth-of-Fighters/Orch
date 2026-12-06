@@ -4197,7 +4197,7 @@ class _RuntimeHarness:
                 resumable = resumable()
             rows.append({"agent": agent, "state": session.state() if session else "sleeping",
                          "permission": self._permission(project, agent),
-                         "protocol": session.protocol if session else ("turn" if _command_name(cfg.get("cmd")) == "dsh" else "stream"),
+                         "protocol": session.protocol if session else "stream",
                          "resumable": bool(resumable) or
                          (ctx.orch / "harness" / f"{agent}.jsonl").is_file()})
         return rows
