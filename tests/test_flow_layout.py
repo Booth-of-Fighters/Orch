@@ -40,9 +40,20 @@ class RoutingTest(unittest.TestCase):
         self.assertIn("P(g.busA + o, g.gapY + o), P(g.busB + o, g.gapY + o)", ROUTING)   # 去右列：从左列的空隙穿过去
         self.assertFalse(" C" in ROUTING.split("if (e.from === e.to) {")[1].split("const g = flowGrid;")[1])  # 除自环外不再用曲线
 
-    def test_return_trips_run_beside_the_outbound_line(self):
-        self.assertIn("fromCmd(b, a, 7).reverse()", ROUTING)
-        self.assertIn("fromCmd(cmd, a, -7).reverse().slice(0, -2)", ROUTING)
+    def test_highlighted_lines_get_their_own_lanes(self):
+        lanes = list(map(int, re.search(r"const FLOW_LANES = \[([-\d, ]+)\];", HTML).group(1).split(",")))
+        self.assertEqual(len(set(lanes)), len(lanes))
+        self.assertEqual(lanes[0], 0)
+        # 左列两行之间的空隙是 92 - 60 = 32：所有车道加上线宽要放得下
+        self.assertLessEqual(max(lanes) - min(lanes) + 2, 32 - 4)
+        self.assertGreaterEqual(min(abs(a - b) for a in lanes for b in lanes if a != b), 5)   # 并排的线之间看得出缝
+        self.assertIn("e.lane = (e.active || e.recent) ? FLOW_LANES[i++ % FLOW_LANES.length] : 0;", HTML)
+        self.assertIn("assignLanes(edges);", HTML)
+        for call in ("fromCmd(a, b, lane)", "fromCmd(b, a, lane).reverse()", "fromCmd(cmd, a, lane).reverse().slice(0, -2)"):
+            self.assertIn(call, ROUTING)
+
+    def test_lines_take_the_member_colour(self):
+        self.assertIn("const who = (e.stats || e.baseline || e.from === wf.commander) ? e.to : e.from;", HTML)
 
     def test_trunk_to_the_right_column_avoids_left_column_nodes(self):
         self.assertIn("if (ys.some(y => Math.abs(y - 150) < 31)) {", LAYOUT)      # 中线上有节点挡着，才需要绕
@@ -57,6 +68,7 @@ class LabelTest(unittest.TestCase):
 
     def test_labels_avoid_nodes_and_each_other(self):
         anchor = HTML[HTML.index("function buoyAnchor("):HTML.index("function edgeKey(") if "function edgeKey(" in HTML[HTML.index("function buoyAnchor("):] else None]
+        self.assertIn("y: flat ? raw.y - (lane || 0) : raw.y", anchor)       # 横段上按通道中线摆
         self.assertIn("flowNodeBoxes.some(q => hit(box, q, 3))", anchor)
         self.assertIn("taken.some(q => hit(box, q, 4))", anchor)
 

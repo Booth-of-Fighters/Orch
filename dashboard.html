@@ -144,7 +144,7 @@ button[hidden]{display:none}
 .edge.on .edge-line,.edge.recent .edge-line{stroke:var(--c);stroke-width:2;stroke-dasharray:none;filter:drop-shadow(0 0 6px var(--c));animation:none;opacity:1}
 .edge.hl .edge-line{stroke:var(--c);stroke-width:2;stroke-dasharray:none;filter:drop-shadow(0 0 7px var(--c));opacity:1}
 .buoy{cursor:pointer}
-.buoy rect{fill:var(--card);stroke:var(--line-2);stroke-width:1}
+.buoy rect{fill:var(--card);stroke:color-mix(in srgb,var(--c) 55%,var(--line-2));stroke-width:1}
 .buoy:hover rect{stroke:var(--c)}
 .buoy text{fill:var(--text);font-family:var(--font-ui);font-size:11px}
 .stat-label{fill:var(--faint);font-family:var(--font-mono);font-size:11px;text-anchor:middle}
@@ -3910,6 +3910,16 @@ function layoutNodes(nodes, commander, roles) {
   };
   return pos;
 }
+// 给亮着的线（进行中的、刚结束的）各分一条车道。灰色的骨架线都走中线，本来就该重合成一根管子；
+// 亮着的线如果也都走中线，共用的那段就会叠成一条、分不清。车道间隔 6，左列两行之间的空隙是 32，放得下 5 条。
+const FLOW_LANES = [0, 6, -6, 12, -12];
+function assignLanes(edges) {
+  let i = 0;
+  for (const e of edges) {
+    if (e.from === e.to || e.need) continue;
+    e.lane = (e.active || e.recent) ? FLOW_LANES[i++ % FLOW_LANES.length] : 0;
+  }
+}
 // 把一串拐点连成带圆角的折线
 function roundedPath(points) {
   const pts = points.filter((p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y);
@@ -3944,7 +3954,8 @@ function pathFor(e, pos) {
   const L = n => ({x: n.x - 120, y: n.y}), R = n => ({x: n.x + 120, y: n.y});
   const P = (x, y) => ({x, y});
   // 从总指挥出发到某个成员的路线；别的路线都由它拼出来。
-  // o 是并行偏移：回程的线整体错开 7，和去程的线并排走，同一段总线上能分清来和回。
+  // o 是这条线自己的车道（见 assignLanes）：亮着的线各走各的车道，在共用的那段总线上并排，不叠在一起。
+  const lane = e.lane || 0;
   const fromCmd = (cmd, n, o = 0) => n.col === "B"
     ? [P(cmd.x + 120, cmd.y + o), P(g.busA + o, cmd.y + o), P(g.busA + o, g.gapY + o), P(g.busB + o, g.gapY + o),
        P(g.busB + o, n.y + o), P(n.x - 120, n.y + o)]
@@ -3952,16 +3963,16 @@ function pathFor(e, pos) {
   const member = n => n.col === "A" || n.col === "B";
   let pts = null;
   if (a.col === "user" && b.col === "cmd") pts = [R(a), L(b)];
-  else if (a.col === "cmd" && member(b)) pts = fromCmd(a, b);
-  else if (member(a) && b.col === "cmd") pts = fromCmd(b, a, 7).reverse();
+  else if (a.col === "cmd" && member(b)) pts = fromCmd(a, b, lane);
+  else if (member(a) && b.col === "cmd") pts = fromCmd(b, a, lane).reverse();
   else if (member(a) && b.col === "user") {
     // 回到「你」：沿来路退到总指挥右边那条竖线，再从总指挥下方绕过去，从下面进「你」
     const cmd = [...pos.values()].find(p => p.col === "cmd");
-    const back = fromCmd(cmd, a, -7).reverse().slice(0, -2);
-    pts = back.concat([P(g.busA - 7, g.lowY), P(b.x, g.lowY), P(b.x, b.y + 30)]);
+    const back = fromCmd(cmd, a, lane).reverse().slice(0, -2);
+    pts = back.concat([P(g.busA + lane, g.lowY + lane), P(b.x + lane, g.lowY + lane), P(b.x + lane, b.y + 30)]);
   } else if (member(a) && member(b)) {
-    if (a.col === "A" && b.col === "B") pts = [R(a), P(g.busB - 7, a.y), P(g.busB - 7, b.y - 7), P(b.x - 120, b.y - 7)];
-    else if (a.col === "B" && b.col === "A") pts = [L(a), P(g.busB - 7, a.y), P(g.busB - 7, b.y), R(b)];
+    if (a.col === "A" && b.col === "B") pts = [R(a), P(g.busB + lane, a.y), P(g.busB + lane, b.y + lane), P(b.x - 120, b.y + lane)];
+    else if (a.col === "B" && b.col === "A") pts = [P(a.x - 120, a.y + lane), P(g.busB + lane, a.y + lane), P(g.busB + lane, b.y), R(b)];
     else {
       const bus = a.col === "A" ? g.busA : g.busB;
       pts = [L(a), P(bus, a.y), P(bus, b.y), L(b)];
@@ -4026,14 +4037,17 @@ function buoyTip(e) {
   return e.label + (title ? " · " + title : "");
 }
 // 给标签在它自己的线上找一个不压节点、不压别的标签的位置：从中点开始，向两头找。
-function buoyAnchor(path, len, w) {
+function buoyAnchor(path, len, w, lane) {
   const hit = (box, q, gap) => box.x < q.x + q.w + gap && q.x < box.x + box.w + gap &&
     box.y < q.y + q.h + gap && q.y < box.y + box.h + gap;
   const taken = buoyRefs.map(b => ({x:b.x, y:b.y, w:b.w, h:22}));
   const fractions = [0.5];
   for (let step = 0.04; step <= 0.4; step += 0.04) fractions.push(0.5 - step, 0.5 + step);
   for (const f of fractions) {
-    const pt = path.getPointAtLength(len * f);
+    const at = len * f, raw = path.getPointAtLength(at), ahead = path.getPointAtLength(Math.min(len, at + 2));
+    // 横着走的那段，标签按通道的中线摆（减掉车道偏移）：外侧车道离节点只有几个单位，按线本身摆会压到节点
+    const flat = Math.abs(ahead.y - raw.y) < Math.abs(ahead.x - raw.x);
+    const pt = {x: raw.x, y: flat ? raw.y - (lane || 0) : raw.y};
     const box = {x: clamp(pt.x - w / 2, 6, Math.max(6, 1194 - w)), y: pt.y - 11, w, h: 22};
     if (box.y < flowView.top + 2 || box.y + 22 > flowView.bottom - 2) continue;
     if (flowNodeBoxes.some(q => hit(box, q, 3)) || taken.some(q => hit(box, q, 4))) continue;
@@ -4053,9 +4067,13 @@ function buildFlow(wf, edges) {
     if (!markers.has(color)) markers.set(color, "m-" + markers.size);
     return markers.get(color);
   };
+  assignLanes(edges);
   edges.forEach(e => {
-    e.hlColor = e.need ? agentColor("user") : (e.stats || e.baseline) ? agentColor(e.to) : agentColor(e.from);
-    e.color = e.need ? "var(--user)" : (e.stats || e.baseline) ? agentColor(e.to) : agentColor(e.from);
+    // 线的颜色跟着成员走：总指挥派出去的线用对方的颜色，回来的线用自己的颜色。
+    // 这样并排的几条线一眼能分出各是谁的；原来派出去的线全是总指挥的颜色。
+    const who = (e.stats || e.baseline || e.from === wf.commander) ? e.to : e.from;
+    e.hlColor = e.need ? agentColor("user") : agentColor(who);
+    e.color = e.need ? "var(--user)" : agentColor(who);
     e.marker = markerId((e.active || e.recent) ? e.hlColor : baseline);
     e.markerHl = markerId(e.hlColor);
   });
@@ -4145,7 +4163,7 @@ function buildFlow(wf, edges) {
 function addBuoy(e, path, len) {
   const text = buoyText(e);
   const w = textWidth(text, 12) + 24;
-  const mid = buoyAnchor(path, len, w);
+  const mid = buoyAnchor(path, len, w, e.lane);
   const x = clamp(mid.x - w / 2, 6, Math.max(6, 1194 - w));
   const y = mid.y - 11;
   const g = document.createElementNS(SVGNS, "g");
