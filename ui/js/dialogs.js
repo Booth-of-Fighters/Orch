@@ -39,8 +39,9 @@ function applyRuntime() {
     const shell = (window.orchHost && window.orchHost.version) || "";
     const core = runtime.version || "";
     const mismatch = shell && core && shell !== core;
+    const installedVersion = core || shell;
     version.textContent = mismatch ? "外壳 " + shell + " · 运行时 " + core + "，版本不一致，请重新安装"
-                                   : "Orch " + (core || shell);
+                                   : installedVersion ? "Orch " + installedVersion : "";
     version.classList.toggle("warn", !!mismatch);
   }
   $("welcome-pick").hidden = !desktopUI;

@@ -993,7 +993,20 @@ async function restoreHistory() {
   }
 }
 
+function placeMoreMenu() {
+  if (!moreMenuOpen) return;
+  const menu = $("more-menu");
+  const toggle = $("more-toggle");
+  const {right, bottom} = toggle.getBoundingClientRect();
+  const topbarBottom = toggle.closest(".topbar").getBoundingClientRect().bottom;
+  menu.style.setProperty("--more-anchor-bottom", Math.max(bottom, topbarBottom) + "px");
+  menu.style.setProperty("--more-right", (document.documentElement.clientWidth - right) + "px");
+}
+
 function bindHistory() {
+  const topbar = $("more-toggle").closest(".topbar-content");
+  new ResizeObserver(placeMoreMenu).observe(topbar);
+  window.addEventListener("resize", placeMoreMenu);
   $("more-toggle").onclick = () => {
     if (moreMenuOpen) { closeMore(true); return; }
     const menu = $("more-menu");
@@ -1001,6 +1014,7 @@ function bindHistory() {
     clearTimeout(moreMenuTimer);
     menu.inert = false;
     menu.hidden = false;
+    placeMoreMenu();
     $("more-toggle").setAttribute("aria-expanded", "true");
     menu.focus();
     menu.getBoundingClientRect();

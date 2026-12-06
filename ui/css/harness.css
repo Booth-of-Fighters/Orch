@@ -295,7 +295,7 @@ p.harness-note { margin:0 }
 .harness-input-row { display:flex; align-items:flex-end; gap:var(--space-1); min-width:0 }
 .harness-compose textarea { flex:1 1 0; min-height:32px; max-height:96px; resize:vertical }
 .harness-compose .harness-actions { justify-content:flex-end }
-@container harness-session (width < 460px) {
+@container harness-session (width < 500px) {
   .harness-compose { grid-template-columns:auto minmax(0,1fr); gap:var(--space-1) var(--space-2) }
   .harness-input-row { grid-column:1 / -1 }
   .harness-compose .harness-actions { margin-inline-start:auto }
@@ -311,7 +311,7 @@ p.harness-note { margin:0 }
   border-radius:var(--radius-sm);
 }
 .harness-compose .harness-attach { width:32px; height:32px }
-.harness-compose .harness-attachment-remove { width:24px; height:24px }
+.harness-compose .harness-attachment-remove { width:24px; height:24px; border-color:transparent }
 .harness-compose :is(.harness-attach,.harness-attachment-remove):hover {
   background:var(--card-hover);
   color:var(--text);
@@ -333,6 +333,7 @@ p.harness-note { margin:0 }
 .harness-attachment-draft {
   grid-column:1 / -1;
   overflow-x:auto;
+  margin:calc(-1 * var(--space-1));
   padding:var(--space-1);
 }
 .harness-attachment {
@@ -363,16 +364,19 @@ p.harness-note { margin:0 }
 .harness-attachment-sent { flex-wrap:wrap }
 .harness-user > div + .harness-attachment-sent { margin-top:var(--space-2) }
 .harness-attachment-link { display:block; max-width:100%; border-radius:var(--radius-sm) }
-.harness-attachment-sent img { width:160px; max-width:100%; height:112px; object-fit:contain }
+.harness-attachment:has(.harness-attachment-link):hover { border-color:var(--line-interactive) }
+.harness-attachment-link:active { opacity:.75 }
+/* 上限用固定 px：百分比上限要等外层定宽，而外层又按图片原始宽度撑开，会在图片右边留出一截空白。 */
+.harness-attachment-sent img { width:auto; height:auto; max-width:160px; max-height:120px }
 .harness-drop-hint {
   position:absolute;
   z-index:2;
-  inset:var(--space-2);
+  inset:0;
   display:grid;
   place-items:center;
   border:2px dashed var(--accent);
-  border-radius:var(--radius-md);
-  background:var(--panel-work);
+  border-radius:inherit;
+  background:var(--panel);
   color:var(--text);
   font-size:16px;
   font-weight:500;
@@ -403,7 +407,9 @@ p.harness-note { margin:0 }
 }
 .harness-board-grid .harness-head { cursor:default; padding-inline:var(--space-2) }
 .harness-board-grid .harness-head-tools { gap:var(--space-1) }
-.harness-board-grid :is(.harness-permission,.harness-compose button) { font-size:11px; padding-inline:var(--space-1) }
+.harness-board-grid :is(.harness-permission,.harness-compose button:not(.harness-attach,.harness-attachment-remove)) {
+  font-size:11px; padding-inline:var(--space-1)
+}
 .harness-board-grid .harness-compose { gap:var(--space-1); padding:var(--space-1) var(--space-2) }
 .harness-board-grid textarea::placeholder { white-space:nowrap; text-overflow:ellipsis }
 .harness-board-grid .harness-log { padding:var(--space-2) }

@@ -153,7 +153,8 @@ body[data-page-hidden] .char-breath,body[data-page-hidden] .char-blink{animation
 
 /* ── 历史菜单、确认与撤销 ──────────────────── */
 #more-menu{
-  right:var(--space-4);top:calc(var(--topbar-h) + var(--space-1));max-width:calc(100vw - 32px);
+  right:var(--more-right,var(--space-4));top:calc(var(--more-anchor-bottom,var(--topbar-h)) + var(--space-1));
+  max-width:calc(100vw - var(--more-right,var(--space-4)) - var(--space-4));
   gap:var(--space-2);padding:var(--space-2);
   transition:opacity 150ms var(--ease-out),transform 150ms var(--ease-out);
 }
@@ -250,7 +251,7 @@ body[data-page-hidden] .char-breath,body[data-page-hidden] .char-blink{animation
   .topbar-content{--topbar-gap:var(--space-1)}
 }
 @container topbar (max-width:552px){
-  .topbar-content{flex-direction:column;align-items:stretch}
+  .topbar-content{flex-direction:column;align-items:stretch;padding-block:var(--space-1)}
   .topbar-actions{justify-content:flex-end}
   .topbar .counts{flex:0 1 auto;min-width:0}
   .topbar .count,.topbar .count b{min-width:0}

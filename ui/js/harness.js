@@ -415,6 +415,7 @@
         link.href = url;
         link.target = "_blank";
         link.rel = "noopener";
+        link.title = attachment.name + " · 点击在新窗口查看原图";
         link.append(img);
         tile.append(link);
       }
@@ -436,7 +437,8 @@
           const controls = view.attachments.querySelectorAll(".harness-attachment-remove");
           (controls[Math.min(index, controls.length - 1)] || view.attach).focus({preventScroll:true});
         }, "harness-attachment-remove");
-        remove.setAttribute("aria-label", "移除 " + attachment.name);
+        remove.title = "移除 " + attachment.name;
+        remove.setAttribute("aria-label", remove.title);
         remove.append(attachmentIcon("M6 6l12 12M18 6L6 18"));
         tile.append(remove);
         return tile;
@@ -730,17 +732,20 @@
     }
     const rect = view.model.getBoundingClientRect();
     const gap = 8, margin = 12;
-    const below = rect.bottom + gap;
-    const above = rect.top - gap - popup.offsetHeight;
-    const top = below + popup.offsetHeight <= innerHeight - margin || above < margin ? below : above;
-    const left = Math.max(margin, Math.min(rect.left, innerWidth - popup.offsetWidth - margin));
+    const width = popup.offsetWidth;
+    const left = Math.max(margin, Math.min(rect.left, innerWidth - width - margin));
     // 桌面版右上角有窗口按钮（外壳注入 --wco-right / --wco-height）。弹层横向伸进那一块时，
     // 顶边要落在按钮区下面，不然窗口矮的时候弹层顶部会被最小化 / 关闭按钮盖住。
     const root = getComputedStyle(document.documentElement);
     const wcoRight = parseFloat(root.getPropertyValue("--wco-right")) || 0;
     const wcoHeight = parseFloat(root.getPropertyValue("--wco-height")) || 0;
-    const minTop = wcoRight && left + popup.offsetWidth > innerWidth - wcoRight ? Math.max(margin, wcoHeight + gap) : margin;
-    popup.style.top = Math.max(minTop, Math.min(top, innerHeight - popup.offsetHeight - margin)) + "px";
+    const minTop = wcoRight && left + width > innerWidth - wcoRight ? Math.max(margin, wcoHeight + gap) : margin;
+    popup.style.maxHeight = Math.max(0, innerHeight - minTop - margin) + "px";
+    const height = popup.offsetHeight;
+    const below = rect.bottom + gap;
+    const above = rect.top - gap - height;
+    const top = below + height <= innerHeight - margin || above < minTop ? below : above;
+    popup.style.top = Math.max(minTop, Math.min(top, innerHeight - height - margin)) + "px";
     popup.style.left = left + "px";
   }
 

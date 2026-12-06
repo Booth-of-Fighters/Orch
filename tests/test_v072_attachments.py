@@ -266,4 +266,8 @@ class TestAttachmentUI(unittest.TestCase):
                          'link.target = "_blank"', "attachments:event.attachments"):
             self.assertIn(required, js)
         self.assertIn("width:40px; height:40px", css)
-        self.assertIn("width:160px; max-width:100%", css)
+        self.assertRegex(
+            css,
+            r"\.harness-attachment-sent img\s*\{\s*"
+            r"width:auto; height:auto; max-width:min\(160px,100%\); max-height:120px",
+        )
