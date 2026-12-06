@@ -118,6 +118,7 @@ async function openSettings() {
     $("auto-model-off").toggleAttribute("data-collapsed", settings.auto_model);
     $("auto-model-off").inert = settings.auto_model;
     $("settings-width").value = commander.width + " px";
+    if (typeof showSettingsPage === "function") showSettingsPage("general");
     if (!dialog.open) dialog.showModal();
   } catch (e) {
     showToast("读取设置失败，请重试");

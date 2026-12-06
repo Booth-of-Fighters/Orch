@@ -52,6 +52,7 @@ if sys.version_info < (3, 11):
     sys.exit("orch 需要 Python 3.11 以上 (｡•́︿•̀｡)  当前版本: " + sys.version.split()[0])
 import tomllib  # noqa: E402
 import procs  # noqa: E402
+import roles  # noqa: E402
 
 
 def resource_path(name: str) -> Path:
@@ -1144,6 +1145,24 @@ def task_lane(body: str) -> str | None:
     m = re.search(r"^[-*\s]*类型\s*[:：]\s*\**\s*(后端|前端|复杂|简单|调研|backend|frontend|complex|simple|research)",
                   body, re.M | re.I)
     return LANE_WORDS[m.group(1).lower()] if m else None
+
+
+def effective_lanes(cfg: dict) -> dict[str, list[str]]:
+    """实际使用的分道：用户手写的 ``[settings.lanes]`` 优先，其余道跟随 ``[roles]``。
+
+    只有 agents.toml 里有 ``[roles]`` 且 ``[settings] lanes_follow_roles`` 不是 false 时才推导；
+    没有 ``[roles]`` 的旧项目保持原样。
+    """
+    settings = cfg.get("settings") if isinstance(cfg, dict) else None
+    settings = settings if isinstance(settings, dict) else {}
+    hand = settings.get("lanes")
+    hand = hand if isinstance(hand, dict) else {}
+    lanes = {str(k): list(v) for k, v in hand.items() if isinstance(v, (list, tuple))}
+    if isinstance(cfg, dict) and isinstance(cfg.get("roles"), dict) \
+            and settings.get("lanes_follow_roles", True) is not False:
+        for key, chain in roles.derive_lanes(roles.load_roles(cfg)).items():
+            lanes.setdefault(key, chain)
+    return lanes
 
 
 def quota_file(ctx: "Ctx") -> Path:
@@ -2317,7 +2336,7 @@ def doctor_report(ctx: Ctx) -> dict:
                        "quota": quota_block(ctx, name)})
     return {"ok": bool(git_path) and all(agent["ok"] for agent in agents),
             "git": {"ok": bool(git_path), "path": git_path}, "agents": agents,
-            "lanes": ctx.setting("lanes", {}) or {}}
+            "lanes": effective_lanes(ctx.cfg)}
 
 
 # ───────────────────────── 账号与额度 ─────────────────────
@@ -2601,7 +2620,7 @@ def cmd_dispatch(ctx: Ctx, a):
     if tier and not AppState().settings()["auto_model"]:
         tier = None
     lane = getattr(a, "lane", None) or task_lane(body)
-    lanes = ctx.setting("lanes", {}) or {}
+    lanes = effective_lanes(ctx.cfg)
     if a.to:
         chain = [a.to]          # 指定了 --to 就只用它，不自动换人
     elif lane and lanes.get(lane):
@@ -3264,6 +3283,23 @@ def _dashboard_config(ctx: Ctx) -> tuple[dict | None, str | None]:
         return None, f"第 {number} 行：{getattr(e, 'msg', reason or str(e))}"
 
 
+def roles_report(ctx: Ctx, cfg: dict) -> dict:
+    """GET /api/roles 的返回：当前分工、可选成员和「分道是否跟随分工」。"""
+    settings = cfg.get("settings") if isinstance(cfg.get("settings"), dict) else {}
+    agents_cfg = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    agents = []
+    for name, spec in agents_cfg.items():
+        if not isinstance(spec, dict):
+            continue
+        try:
+            installed = bool(spec.get("cmd")) and cli_block(ctx, name) is None
+        except (SystemExit, OSError, KeyError, TypeError):
+            installed = False
+        agents.append({"name": name, "label": spec.get("label", name), "installed": installed})
+    return {"roles": roles.load_roles(cfg), "agents": agents,
+            "lanes_follow_roles": settings.get("lanes_follow_roles", True) is not False}
+
+
 def _project_info(ctx: Ctx) -> dict:
     _, error = _dashboard_config(ctx)
     return {"id": project_id(ctx.root), "name": ctx.root.name, "path": str(ctx.root),
@@ -3573,6 +3609,15 @@ def make_handler(state_or_ctx):
                 return self._projects()
             if u.path == "/api/settings":
                 return self._json(state.app.settings())
+            if u.path == "/api/roles":
+                q = parse_qs(u.query, keep_blank_values=True)
+                ctx = self._ctx(q)
+                if ctx is None:
+                    return
+                cfg, error = _dashboard_config(ctx)
+                if error is not None:
+                    return self._json({"error": "bad_config", "detail": error}, 422)
+                return self._json(roles_report(ctx, cfg))
             if u.path == "/api/console/state":
                 return self._json({"console": state.console_summary()})
             if u.path in _XTERM_ASSETS:
@@ -3663,7 +3708,24 @@ def make_handler(state_or_ctx):
                            "color": agent_color(k, v)}
                           for k, v in configured.items()]
                 now = dt.datetime.now().astimezone()
-                wf = compute_workflow(configured, runs, cfg.get("settings", {}), now)
+                role_map = roles.load_roles(cfg)
+                flow_settings = dict(cfg.get("settings") or {})
+                if isinstance(cfg.get("roles"), dict):
+                    # 中心节点与「方案 / 派活 / 审查」跟着 [roles] 走；旧项目没有 [roles] 时保持原设置。
+                    flow_settings["commander"] = role_map["commander"]
+                    flow_settings["default_plan_agent"] = role_map["deputy"] or role_map["primary"]
+                    flow_settings["default_dispatch_to"] = role_map["primary"]
+                    flow_settings["default_review_agent"] = role_map["reviewer"] or "claude-review"
+                wf = compute_workflow(configured, runs, flow_settings, now)
+                if isinstance(cfg.get("roles"), dict):
+                    assigned = {role_map[key]: label for key, label in
+                                (("commander", "总指挥"), ("deputy", "副指挥"), ("primary", "执行·优先"),
+                                 ("fallback", "执行·后备"), ("reviewer", "审查")) if role_map.get(key)}
+                    for node in wf.get("nodes", []):
+                        if node.get("key") in assigned:
+                            node["role"] = assigned[node["key"]]
+                        elif node.get("key") in configured:
+                            node["role"] = "成员"
                 every = state.all_runs(ctx)
                 chars = character_states(every, now)
                 cur_id, by_id = project_id(ctx.root), {r["id"]: r for r in every}
@@ -3672,7 +3734,7 @@ def make_handler(state_or_ctx):
                     info["project"] = run["project"] if run else None
                     if run and run["project_id"] != cur_id:
                         info["detail"] = " · ".join(x for x in (info.get("detail"), run["project"]) if x)
-                return self._json({"project": ctx.root.name, "agents": agents,
+                return self._json({"project": ctx.root.name, "agents": agents, "roles": role_map,
                                    "runs": runs, "now": now.isoformat(timespec="seconds"), "workflow": wf,
                                    "threads": compute_threads(runs),
                                    "characters": chars, "last_switch": state.last_switch,
@@ -3750,7 +3812,7 @@ def make_handler(state_or_ctx):
                 return self._json({"error": "forbidden"}, 403)
             history_action = u.path in ("/api/history/clear", "/api/history/restore")
             try:
-                data = self._read_json(required=history_action or u.path == "/api/settings")
+                data = self._read_json(required=history_action or u.path in ("/api/settings", "/api/roles"))
             except (ValueError, OverflowError):
                 if u.path == "/api/install":
                     return self._json({"ok": False, "error": "请求体必须是 JSON 对象"}, 400)
@@ -3776,6 +3838,38 @@ def make_handler(state_or_ctx):
                 except OSError as exc:
                     return self._json({"error": f"保存设置失败：{exc}"}, 500)
                 return self._json(settings)
+            if u.path == "/api/roles":
+                project = data.get("project")
+                if project is not None and not isinstance(project, str):
+                    return self._json({"ok": False, "error": "项目参数无效"}, 400)
+                ctx = self._ctx({"project": [project]} if project else {})
+                if ctx is None:
+                    return
+                cfg, error = _dashboard_config(ctx)
+                if error is not None:
+                    return self._json({"ok": False, "error": "bad_config", "detail": error}, 422)
+                incoming = data.get("roles")
+                if not isinstance(incoming, dict):
+                    return self._json({"ok": False, "error": "roles 必须是对象"}, 400)
+                merged = roles.load_roles({"roles": incoming})
+                agents_cfg = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+                errors = roles.validate_roles(merged, agents_cfg)
+                if errors:
+                    return self._json({"ok": False, "error": "；".join(errors)}, 400)
+                sync_lanes = data.get("sync_lanes", True)
+                if not isinstance(sync_lanes, bool):
+                    return self._json({"ok": False, "error": "sync_lanes 必须是布尔值"}, 400)
+                labels = {name: spec.get("label", name)
+                          for name, spec in agents_cfg.items() if isinstance(spec, dict)}
+                try:
+                    roles.write_roles(ctx.root / "agents.toml", merged, sync_lanes)
+                    files = roles.sync_instruction_files(ctx.root, merged, labels)
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+                except OSError as exc:
+                    return self._json({"ok": False, "error": f"保存分工失败：{exc}"}, 500)
+                ctx._cfg = None  # 下一次 doctor / 分道读取拿到新文件
+                return self._json({"ok": True, "files": [ctx.rel(path) for path in files]})
             if history_action:
                 restoring = u.path == "/api/history/restore"
                 batch = data.get("batch")

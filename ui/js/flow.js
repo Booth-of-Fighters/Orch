@@ -706,7 +706,9 @@ function renderFlow() {
     if (!e.need && flows.has(e.to)) e.flow = flows.get(e.to);
   }
   if (statsMode) flowStats = statsByNode(wf);      // 统计模式：次数写在各自的节点里，谱线上没有音符
-  const sig = (wf.nodes || []).map(n => n.key + ":" + n.color + ":" + n.label).join("|") + "#" +
+  const sig = (wf.commander || "") + "@" +
+    [wf.roles && wf.roles.plan, wf.roles && wf.roles.review, wf.roles && wf.roles.dispatch].join(",") + "#" +
+    (wf.nodes || []).map(n => n.key + ":" + n.color + ":" + n.label).join("|") + "#" +
     edges.map(e => edgeKey(e)).join("|") + "#" +
     (statsMode ? "stats:" + [...flowStats].map(([k, v]) => k + "=" + v).join(";")
                : "live:" + [...flows].map(([k, f]) => k + f.color).join(";"));

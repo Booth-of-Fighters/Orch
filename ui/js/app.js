@@ -19,7 +19,7 @@ const STATUS_PLAIN = {
 };
 const RETURN_IDS = new Set(["proposal","receipt","approved","rework","accepted","result","failed"]);
 
-let state = {project:"", agents:[], runs:[], workflow:null, characters:{}};
+let state = {project:"", agents:[], runs:[], workflow:null, characters:{}, roles:null};
 let sel = null, tab = "log", logOff = 0, logText = "", logBusy = false;
 let hoverKey = null, collapsed = false, statsMode = false, connected = true;
 let stopUntil = 0, stopBusy = false, copyTimer = 0;
@@ -1040,7 +1040,7 @@ function apply(data, activitySwitched) {
   }
   state = {project:data.project || "", projectId:data.project_id || "", projectPath:data.project_path || "",
            agents:data.agents || [], runs:data.runs || [], workflow:data.workflow || null,
-           threads:data.threads || null, characters:data.characters || {}};
+           threads:data.threads || null, characters:data.characters || {}, roles:data.roles || null};
   const waiting = Object.entries(data.console?.sessions || {})
     .filter(([, session]) => session.state === "awaiting_approval").map(([id]) => id).sort().join(",");
   const decisionsChanged = waiting !== commander.waiting;
@@ -1060,6 +1060,7 @@ function apply(data, activitySwitched) {
   renderThreads();
   renderFirstRun();
   renderCharacters(projectChanged);
+  if (typeof renderRoles === "function") renderRoles();
   renderEvents();
   renderFlow();
   renderBroadcast();

@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/ui/css/flow.css">
 <link rel="stylesheet" href="/ui/css/board.css">
 <link rel="stylesheet" href="/ui/css/dialogs.css">
+<link rel="stylesheet" href="/ui/css/roles.css">
 <link rel="stylesheet" href="/ui/css/bays.css">
 <link rel="stylesheet" href="/ui/css/cosmos.css">
 <link rel="stylesheet" href="/ui/css/motion.css">
@@ -90,7 +91,7 @@
         <span class="char-bubble" aria-hidden="true"></span>
         <span class="char-plate">
           <span class="char-name">CLAUDE</span>
-          <span class="char-role">总指挥</span>
+          <button class="char-role" type="button" aria-haspopup="dialog" title="点击改派职位">总指挥</button>
           <span class="char-state"><span class="char-indicator" aria-hidden="true">○</span> <span class="char-status">待命</span></span>
           <span class="char-detail" hidden></span>
           <span class="char-task" hidden></span>
@@ -109,7 +110,7 @@
         <span class="char-bubble" aria-hidden="true"></span>
         <span class="char-plate">
           <span class="char-name">GEMINI</span>
-          <span class="char-role">副指挥</span>
+          <button class="char-role" type="button" aria-haspopup="dialog" title="点击改派职位">副指挥</button>
           <span class="char-state"><span class="char-indicator" aria-hidden="true">○</span> <span class="char-status">待命</span></span>
           <span class="char-detail" hidden></span>
           <span class="char-task" hidden></span>
@@ -130,7 +131,7 @@
         <span class="char-bubble" aria-hidden="true"></span>
         <span class="char-plate">
           <span class="char-name">CHATGPT</span>
-          <span class="char-role">执行·优先</span>
+          <button class="char-role" type="button" aria-haspopup="dialog" title="点击改派职位">执行·优先</button>
           <span class="char-state"><span class="char-indicator" aria-hidden="true">○</span> <span class="char-status">待命</span></span>
           <span class="char-detail" hidden></span>
           <span class="char-task" hidden></span>
@@ -149,7 +150,7 @@
         <span class="char-bubble" aria-hidden="true"></span>
         <span class="char-plate">
           <span class="char-name">DEEPSEEK</span>
-          <span class="char-role">执行·后备</span>
+          <button class="char-role" type="button" aria-haspopup="dialog" title="点击改派职位">执行·后备</button>
           <span class="char-state"><span class="char-indicator" aria-hidden="true">○</span> <span class="char-status">待命</span></span>
           <span class="char-detail" hidden></span>
           <span class="char-task" hidden></span>
@@ -436,7 +437,11 @@
 </dialog>
 
 <dialog id="settings-dialog" aria-labelledby="settings-title">
-  <form id="settings-form">
+  <div class="settings-tabs" role="tablist" aria-label="设置分页">
+    <button id="settings-tab-general" class="settings-tab on" type="button" role="tab" aria-selected="true" aria-controls="settings-form">指挥台设置</button>
+    <button id="settings-tab-roles" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-page-roles" tabindex="-1">成员与分工</button>
+  </div>
+  <form id="settings-form" role="tabpanel" aria-labelledby="settings-tab-general">
     <h2 id="settings-title">指挥台设置</h2>
     <div class="settings-field">
       <label class="settings-check"><input type="checkbox" name="restore_last_project" aria-describedby="settings-restore-help">启动时恢复上次项目</label>
@@ -502,6 +507,16 @@
       <button class="btn-primary" id="settings-save" type="submit">保存设置</button>
     </div>
   </form>
+  <section id="settings-page-roles" class="settings-page-roles" role="tabpanel" aria-labelledby="settings-tab-roles" hidden>
+    <h2 id="roles-title">成员与分工</h2>
+    <p class="roles-desc">把任意成员任命为总指挥、副指挥或执行者。保存后自动更新 agents.toml、分道和项目指令文件里的 orch 段落，不改你手写的内容。</p>
+    <div id="roles-rows" class="roles-rows" aria-busy="false"></div>
+    <label class="settings-check roles-sync"><input type="checkbox" id="roles-sync-lanes" checked>分道随分工自动更新</label>
+    <p id="roles-feedback" class="roles-feedback" role="status" hidden></p>
+    <div class="settings-actions">
+      <button class="btn-primary" id="roles-apply" type="button">应用新分工</button>
+    </div>
+  </section>
 </dialog>
 
 <dialog id="commander-restart-dialog" aria-labelledby="commander-restart-title">
@@ -537,6 +552,7 @@
 <script src="/ui/js/dialogs.js"></script>
 <script src="/ui/js/install.js"></script>
 <script src="/ui/js/bays.js"></script>
+<script src="/ui/js/roles.js"></script>
 <script src="/ui/js/cosmos.js"></script>
 </body>
 </html>

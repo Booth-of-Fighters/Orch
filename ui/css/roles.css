@@ -1,0 +1,82 @@
+/* ── 成员与分工（规范 §8 §9） ───────────────── */
+#settings-dialog{overflow:auto;overscroll-behavior:contain}
+.settings-tabs{
+  display:flex;gap:var(--space-1);margin:calc(-1 * var(--space-2)) 0 var(--space-4);
+  border-bottom:1px solid var(--line);overflow-x:auto;
+}
+.settings-tab{
+  min-height:36px;padding:var(--space-1) var(--space-3);border:0;border-bottom:2px solid transparent;
+  border-radius:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;white-space:nowrap;
+  transition:color 120ms var(--ease-out),border-color 120ms var(--ease-out),background-color 120ms var(--ease-out);
+}
+.settings-tab:hover{color:var(--text);background:var(--accent-weak)}
+.settings-tab.on{color:var(--text);border-bottom-color:var(--accent)}
+.settings-tab:active{transform:none}
+
+.settings-page-roles{display:grid;gap:var(--space-3)}
+#settings-form[hidden],.settings-page-roles[hidden]{display:none}
+.roles-desc{margin:0;color:var(--muted);font-size:12px;line-height:1.55}
+.roles-rows{display:grid;gap:var(--space-2);margin-top:var(--space-1)}
+.roles-row{
+  display:grid;grid-template-columns:minmax(88px,auto) minmax(0,1fr);align-items:center;
+  gap:var(--space-3);min-height:40px;
+}
+.roles-row > span{font-size:13px;color:var(--text)}
+.roles-row select{
+  width:100%;min-height:36px;padding:var(--space-1) var(--space-2);font:inherit;font-size:13px;
+  color:var(--text);background:var(--card);border:1px solid var(--line-interactive);
+  border-radius:var(--radius-sm);
+}
+.roles-row select:disabled{color:var(--muted);cursor:default}
+.roles-row select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.roles-sync{min-height:32px;font-size:12px}
+.roles-feedback{margin:0;color:var(--bad);font-size:12px;line-height:1.5}
+#roles-apply{min-height:36px}
+#roles-apply[aria-busy="true"]{cursor:wait;opacity:.7}
+
+/* 立绘名牌上的职位标签：可点，但要压过铺满立绘的透明按钮 */
+.char-role{
+  position:relative;z-index:6;justify-self:start;display:inline-flex;align-items:center;
+  max-width:100%;min-height:24px;margin-left:-4px;padding:2px 4px;
+  border:1px solid transparent;border-radius:var(--radius-sm);background:transparent;color:var(--muted);
+  font:inherit;font-size:11px;line-height:1.4;letter-spacing:.04em;text-align:left;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  transition:color 120ms var(--ease-out),background-color 120ms var(--ease-out),border-color 120ms var(--ease-out);
+}
+.char-role:hover{color:var(--text);background:var(--accent-weak);border-color:var(--line)}
+.char-role:active{transform:none}
+
+/* 就地改派的小浮层 */
+.role-pop{
+  position:fixed;z-index:60;display:grid;gap:var(--space-2);width:min(288px,calc(100vw - 24px));
+  padding:var(--space-3);color:var(--text);background:var(--overlay);
+  border:1px solid var(--line-interactive);border-radius:var(--radius-md);box-shadow:var(--shadow-2);
+}
+.role-pop h3{margin:0;font-size:13px;font-weight:500}
+.role-pop-sub{margin:0;color:var(--muted);font-size:11px;line-height:1.5}
+.role-pop-list{display:grid;gap:var(--space-1);margin:0;padding:0;list-style:none}
+.role-pop-option{
+  display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);
+  width:100%;min-height:36px;padding:var(--space-1) var(--space-2);
+  border:1px solid transparent;border-radius:var(--radius-sm);background:transparent;
+  color:var(--text);font:inherit;font-size:13px;text-align:left;
+  transition:background-color 120ms var(--ease-out),border-color 120ms var(--ease-out);
+}
+.role-pop-option:hover{background:var(--card-hover);border-color:var(--line)}
+.role-pop-option[aria-pressed="true"]{background:var(--accent-weak);border-color:var(--line-interactive)}
+.role-pop-option:active{transform:none}
+.role-pop-person{
+  flex:none;max-width:56%;color:var(--muted);font-size:11px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.role-pop-option[aria-pressed="true"] .role-pop-person{color:var(--text)}
+.role-pop-actions{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-1)}
+.role-pop-actions button{min-height:32px}
+.role-pop-error{margin:0;color:var(--bad);font-size:11px;line-height:1.5}
+
+@media (max-width:560px){
+  .roles-row{grid-template-columns:minmax(0,1fr);gap:var(--space-1)}
+}
+@media (prefers-reduced-motion:reduce){
+  .settings-tab,.char-role,.role-pop-option{transition:none}
+}

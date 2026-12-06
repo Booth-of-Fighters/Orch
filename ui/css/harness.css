@@ -44,7 +44,7 @@
   padding:var(--space-2) var(--space-3);
   border-bottom:1px solid var(--line);
 }
-.harness-nav h2 { margin:0; font-size:13px; font-weight:600 }
+.harness-nav h2 { margin:0; font-size:13px; font-weight:500 }
 .harness-people, .harness-head-tools, .harness-actions {
   display:flex;
   align-items:center;
@@ -78,7 +78,7 @@
   overflow:hidden;
   color:var(--text);
   font-size:9px;
-  font-weight:700;
+  font-weight:500;
   line-height:1;
 }
 .harness-avatar img {
@@ -102,7 +102,7 @@
   border-bottom:1px solid var(--line);
 }
 .harness-head-tools { margin-inline-start:auto; justify-content:flex-end }
-.harness-name { margin:0; font-size:15px; font-weight:600; overflow-wrap:anywhere }
+.harness-name { margin:0; font-size:15px; font-weight:500; overflow-wrap:anywhere }
 .harness-state { display:inline-flex; align-items:center; gap:var(--space-1); color:var(--muted); font-size:11px }
 .harness-dot { width:7px; height:7px; border-radius:50%; background:var(--faint) }
 .harness-head[data-state="ready"] .harness-dot { background:var(--ok) }
@@ -123,7 +123,7 @@
 .harness-readonly, .harness-feedback { margin:0; padding:var(--space-2) var(--space-3); color:var(--muted) }
 .harness-feedback { color:var(--bad); overflow:auto; max-height:48px; overflow-wrap:anywhere }
 .harness-empty { margin:auto; max-width:100%; padding:var(--space-2); text-align:center; color:var(--muted) }
-.harness-empty strong { color:var(--text); font-size:15px; font-weight:600 }
+.harness-empty strong { color:var(--text); font-size:15px; font-weight:500 }
 .harness-empty p { margin:var(--space-1) 0 0 }
 .harness-welcome { color:var(--text) }
 
@@ -270,7 +270,7 @@ p.harness-note { margin:0 }
   box-shadow:var(--shadow-2);
   color:var(--text);
 }
-#harness-permission-dialog h2 { margin:0; font-size:18px; font-weight:600 }
+#harness-permission-dialog h2 { margin:0; font-size:18px; font-weight:500 }
 #harness-permission-dialog .card-desc { margin:var(--space-3) 0 var(--space-4) }
 #toast button { min-height:24px; border-color:var(--line-interactive) }
 

@@ -6,6 +6,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +32,12 @@ class TestRoles(unittest.TestCase):
     def setUp(self):
         import roles
         self.r = roles
-        self.tmp = Path(tempfile.mkdtemp())
+        try:
+            self.tmp = Path(tempfile.mkdtemp())
+            (self.tmp / "probe").write_text("", encoding="utf-8")
+        except PermissionError:  # DSH 沙箱：mkdtemp 建出的 0700 目录读不了
+            self.tmp = ROOT / ".tmp-test" / f"roles-{uuid.uuid4().hex[:8]}"
+            self.tmp.mkdir(parents=True, exist_ok=True)
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def test_defaults(self):
