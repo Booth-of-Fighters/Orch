@@ -9,6 +9,16 @@
 
 ---
 
+## 0.6.1 新功能
+
+**指挥席聊天界面。** 指挥席默认改成聊天界面：Claude 要做没被允许过的操作时弹出确认卡，只有「拒绝」和「允许这一次」。想用原来的终端，在「指挥台设置 → 打开项目后启动 Claude」里选「内置终端」。
+
+**省显存。** 窗口最小化或进托盘时释放星图画布。「指挥台设置 → 外观与性能 → 显存占用」可选「省显存」档。
+
+**协作流转图。** 成员分两列排开，连线画成五线谱，有任务时音符沿谱线走，交付时一页乐谱飞到接收的人那里。
+
+详细说明见 `LOCAL-SETUP.md` 第 10、11 节。
+
 ## 0.6 新功能
 
 **一键安装。** 打开看板时会自动检查 Node.js、Git、Claude、ChatGPT (Codex)、Gemini (agy)、DeepSeek (dsh) 六项。没装的点「安装」，orch 按依赖顺序跑脚本，缺 Node.js 时先装 Node.js。DeepSeek Harness 没有一行安装命令，按钮会打开官方下载页。装完 Claude、Codex、agy 点「去登录」就能用，驾驶舱也会从「尚未安装Agent」恢复成正常状态。
@@ -126,3 +136,10 @@ cmd = ["codex", "exec", "--full-auto", "-m", "deepseek-v4-pro", "-"]
 - **密钥**：API key 只放在各个 CLI 自己的配置或环境变量里，不要写进派活单
 - `.orch/` 和 `logs/` 已经加进 `.gitignore`；`plans/`、`tasks/`、`receipts/`、`reviews/` 建议提交，方便以后回顾
 - 电脑休眠或进程被关掉后，正在跑的任务会显示为「失联」，重新 dispatch 就行
+
+---
+
+## 贡献者
+
+- [Nitrobenzene05](https://github.com/Nitrobenzene05)：发起和维护
+- [feather0000（零羽）](https://github.com/feather0000)：指挥席聊天界面、省显存、协作流转图（五线谱）、账号与额度面板、任务完成通知、GitHub 打包工作流
