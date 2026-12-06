@@ -114,6 +114,17 @@ button[hidden]{display:none}
 .flow-wrap{position:relative;flex:none;height:var(--flow-h);border:1px solid var(--glass-line);border-radius:var(--radius-lg);overflow:hidden}
 .flow-title{position:absolute;top:var(--space-2);left:var(--space-4);z-index:2;font-size:16px;font-weight:500;color:var(--text)}
 .flow-tools{position:absolute;top:8px;right:16px;z-index:3;display:flex;align-items:center;gap:8px}
+/* 流程进度：这一轮走到了哪一步。走过的变淡并打勾，当前一步用强调色，等你处理的用琥珀色。 */
+.flow-steps{position:absolute;top:9px;left:50%;transform:translateX(-50%);z-index:2;display:flex;align-items:center;gap:0;margin:0;padding:0;list-style:none;white-space:nowrap}
+.flow-steps li{display:flex;align-items:center;font-size:12px;line-height:22px;color:var(--faint)}
+.flow-steps li+li::before{content:"";width:22px;height:1px;margin:0 8px;background:var(--line-interactive);opacity:.7}
+.flow-steps li.is-done{color:var(--muted)}
+.flow-steps li.is-done::after{content:"✓";margin-left:3px;font-size:10px;color:var(--ok)}
+.flow-steps li.is-now{color:var(--accent)}
+.flow-steps li.is-wait{color:var(--warn)}
+.flow-steps li.is-bad{color:var(--bad)}
+.flow-steps li.is-now>span,.flow-steps li.is-wait>span,.flow-steps li.is-bad>span{padding:0 9px;border:1px solid currentColor;border-radius:999px}
+@media (max-width:1180px){.flow-steps{display:none}}
 .seg{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--panel)}
 .seg button{border:0;border-radius:0;background:transparent;color:var(--muted);font-size:11px;padding:3px 11px}
 .seg button.on{background:var(--card);color:var(--text)}
@@ -125,6 +136,7 @@ button[hidden]{display:none}
 .node.hl rect{stroke-width:2}
 .n-name{fill:var(--text);font-family:var(--font-ui);font-size:16px;font-weight:500}
 .n-role{fill:var(--muted);font-family:var(--font-ui);font-size:11px}
+.col-cap{fill:var(--muted);font-family:var(--font-ui);font-size:11px;letter-spacing:.04em}
 .node.busy{animation:nodeBreath 2.4s ease-in-out infinite}
 .edge-line{fill:none;stroke:var(--line-2);stroke-width:1.4;stroke-dasharray:4 6}
 .edge.need .edge-line{stroke:var(--line-2)}
@@ -1473,6 +1485,9 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
 <div class="flow-fold" id="flow-fold"><div class="flow-clip">
 <section class="flow-wrap glass" id="flow-wrap">
   <div class="flow-title">协作流转</div>
+  <ol class="flow-steps" id="flow-steps" aria-label="这一轮走到哪一步">
+    <li data-step="need">需求</li><li data-step="plan">方案</li><li data-step="decide">裁定</li><li data-step="dispatch">派活</li><li data-step="accept">验收</li><li data-step="review">审查</li>
+  </ol>
   <div class="flow-tools">
     <div class="seg" id="mode-seg">
       <button data-mode="live">实时</button><button data-mode="stats">统计</button>
@@ -3844,37 +3859,74 @@ function renderEvents() {
 /* ── 流转图 ─────────────────────────────────── */
 const FLOW_PAD = 22;
 const flowView = {top: 0, bottom: 300};      // 当前这张图在 0–300 坐标里实际用到的上下边界
-function layoutNodes(nodes, commander) {
+// 这张图的骨架：你 → 总指挥 → 两列成员。左列是把关的（出方案、验收、审查），右列是干活的。
+// 连线全部走横平竖直的「总线」：总指挥右边一条竖线分到左列各行；去右列的线从左列两行之间的空隙穿过去，
+// 再由两列之间的竖线分到右列各行。这样没有一条线从节点背后穿过。
+let flowGrid = {cols: [], busA: 0, busB: 0, gapY: 150, lowY: 196, captions: []};
+let flowNodeBoxes = [];
+function layoutNodes(nodes, commander, roles) {
   const pos = new Map();
-  const put = (key, x, y) => pos.set(key, {key, x, y});
-  put("user", 130, 150);
-  put(commander, 420, 150);
+  const put = (key, x, y, col) => pos.set(key, {key, x, y, col});
+  put("user", 130, 150, "user");
+  put(commander, 420, 150, "cmd");
   const rest = nodes.filter(n => n.key !== "user" && n.key !== commander);
   const n = rest.length;
-  // 图的高度是固定的，行数越少，同样的高度里节点就能画得越大。所以 4 个成员起就分两列，
-  // 行距按行数收紧（节点高 60）：2 行 92、3 行 76、再多 66。
-  const pitch = rows => rows <= 2 ? 92 : rows === 3 ? 76 : 66;
-  const rowY = (idx, cnt) => 150 + (idx - (cnt - 1) / 2) * pitch(cnt);
-  if (n >= 1 && n <= 3) {
-    rest.forEach((nd, i) => {
-      const t = n === 1 ? 0.5 : i / (n - 1);
-      put(nd.key, 920 - (n === 1 ? 0 : 40 * Math.sin(Math.PI * t)), rowY(i, n));
-    });
-  } else if (n > 3) {
-    const half = Math.ceil(n / 2);
-    rest.forEach((nd, i) => {
-      const col = i < half ? 0 : 1;
-      const idx = col === 0 ? i : i - half;
-      const cnt = col === 0 ? half : n - half;
-      put(nd.key, col === 0 ? 785 : 1068, rowY(idx, cnt));      // 两列之间留出 43 的空隙，放大后不会贴在一起
-    });
+  roles = roles || {};
+  const gate = rest.filter(nd => nd.key === roles.plan || nd.key === roles.review);
+  const exec = rest.filter(nd => !gate.includes(nd));
+  let cols, captions = [];
+  if (n >= 2 && gate.length && exec.length) {
+    cols = [gate, exec];
+    captions = ["方案 · 验收 · 审查", "执行"];
+  } else if (n >= 4) {
+    cols = [rest.slice(0, Math.ceil(n / 2)), rest.slice(Math.ceil(n / 2))];
+  } else {
+    cols = [rest];
   }
-  // 视口只包住节点实际占的范围，上下各留 22 给连线的弧度和线上的标签。
+  // 图的高度是固定的，行数越少节点就能画得越大。两列用同一个行距，行就能对齐（节点高 60）。
+  const rows = Math.max(1, ...cols.map(c => c.length));
+  const pitch = rows <= 2 ? 92 : rows === 3 ? 76 : 66;
+  const xs = cols.length === 2 ? [785, 1068] : [920];
+  cols.forEach((col, ci) => col.forEach((nd, i) =>
+    put(nd.key, xs[ci], 150 + (i - (col.length - 1) / 2) * pitch, ci === 0 ? "A" : "B")));
   let top = 150, bottom = 150;
   for (const p of pos.values()) { top = Math.min(top, p.y); bottom = Math.max(bottom, p.y); }
   flowView.top = top - 30 - FLOW_PAD;
-  flowView.bottom = bottom + 30 + FLOW_PAD;
+  flowView.bottom = Math.max(bottom + 30 + FLOW_PAD, 150 + 30 + 34);       // 下面留一条回到「你」的通道
+  // 去右列的线从左列哪条空隙穿过：优先两行之间离中线最近的那条，没有就从最上一行的上方绕
+  const ys = (cols[0] || []).map((nd, i) => 150 + (i - (cols[0].length - 1) / 2) * pitch);
+  let gapY = 150;
+  if (ys.some(y => Math.abs(y - 150) < 31)) {
+    const mids = ys.slice(1).map((y, i) => (y + ys[i]) / 2);
+    gapY = mids.length ? mids.reduce((best, m) => Math.abs(m - 150) < Math.abs(best - 150) ? m : best, mids[0])
+                       : ys[0] - 30 - 12;
+  }
+  flowGrid = {
+    cols: xs, captions, gapY,
+    busA: (420 + 120 + xs[0] - 120) / 2,
+    busB: xs.length === 2 ? (xs[0] + 120 + xs[1] - 120) / 2 : 0,
+    lowY: 150 + 30 + 16,
+    capYs: cols.map(col => 150 - (col.length - 1) / 2 * pitch - 30 - 8),      // 每列的小标题贴在自己那一列的上方
+  };
   return pos;
+}
+// 把一串拐点连成带圆角的折线
+function roundedPath(points) {
+  const pts = points.filter((p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y);
+  let d = "M" + pts[0].x + "," + pts[0].y;
+  for (let i = 1; i < pts.length; i++) {
+    const p = pts[i], prev = pts[i - 1], next = pts[i + 1];
+    if (!next || (prev.x === p.x && p.x === next.x) || (prev.y === p.y && p.y === next.y)) {
+      d += " L" + p.x + "," + p.y;
+      continue;
+    }
+    const inLen = Math.hypot(p.x - prev.x, p.y - prev.y), outLen = Math.hypot(next.x - p.x, next.y - p.y);
+    const r = Math.min(10, inLen / 2, outLen / 2);
+    const ax = p.x - (p.x - prev.x) / inLen * r, ay = p.y - (p.y - prev.y) / inLen * r;
+    const bx = p.x + (next.x - p.x) / outLen * r, by = p.y + (next.y - p.y) / outLen * r;
+    d += " L" + ax + "," + ay + " Q" + p.x + "," + p.y + " " + bx + "," + by;
+  }
+  return d;
 }
 function pathFor(e, pos) {
   const a = pos.get(e.from), b = pos.get(e.to);
@@ -3888,19 +3940,49 @@ function pathFor(e, pos) {
     return "M" + sx + "," + (a.y - 12) + " C" + (sx + 110 * dir) + "," + (a.y - up) + " " +
       (sx + 110 * dir) + "," + (a.y + down) + " " + sx + "," + (a.y + 12);
   }
-  const isReturn = !e.need && RETURN_IDS.has(e.id);
-  const up = !isReturn;
-  const x1 = a.x + (up ? 120 : -120), y1 = a.y;
-  const x2 = b.x + (up ? -120 : 120), y2 = b.y;
-  const dir = up ? 1 : -1;
-  const edgeY = up ? Math.min(y1, y2) : Math.max(y1, y2);
-  const lift = Math.min(64, Math.max(22, up ? edgeY - flowView.top - 8 : flowView.bottom - 8 - edgeY));
-  const dx = Math.abs(x2 - x1);
-  const c = Math.min(dx * 0.42, 160);
-  const s = x2 >= x1 ? 1 : -1;
-  const c1x = x1 + c * s, c2x = x2 - c * s;
-  const c1y = y1 - dir * lift, c2y = y2 - dir * lift;
-  return "M" + x1 + "," + y1 + " C" + c1x + "," + c1y + " " + c2x + "," + c2y + " " + x2 + "," + y2;
+  const g = flowGrid;
+  const L = n => ({x: n.x - 120, y: n.y}), R = n => ({x: n.x + 120, y: n.y});
+  const P = (x, y) => ({x, y});
+  // 从总指挥出发到某个成员的路线；别的路线都由它拼出来。
+  // o 是并行偏移：回程的线整体错开 7，和去程的线并排走，同一段总线上能分清来和回。
+  const fromCmd = (cmd, n, o = 0) => n.col === "B"
+    ? [P(cmd.x + 120, cmd.y + o), P(g.busA + o, cmd.y + o), P(g.busA + o, g.gapY + o), P(g.busB + o, g.gapY + o),
+       P(g.busB + o, n.y + o), P(n.x - 120, n.y + o)]
+    : [P(cmd.x + 120, cmd.y + o), P(g.busA + o, cmd.y + o), P(g.busA + o, n.y + o), P(n.x - 120, n.y + o)];
+  const member = n => n.col === "A" || n.col === "B";
+  let pts = null;
+  if (a.col === "user" && b.col === "cmd") pts = [R(a), L(b)];
+  else if (a.col === "cmd" && member(b)) pts = fromCmd(a, b);
+  else if (member(a) && b.col === "cmd") pts = fromCmd(b, a, 7).reverse();
+  else if (member(a) && b.col === "user") {
+    // 回到「你」：沿来路退到总指挥右边那条竖线，再从总指挥下方绕过去，从下面进「你」
+    const cmd = [...pos.values()].find(p => p.col === "cmd");
+    const back = fromCmd(cmd, a, -7).reverse().slice(0, -2);
+    pts = back.concat([P(g.busA - 7, g.lowY), P(b.x, g.lowY), P(b.x, b.y + 30)]);
+  } else if (member(a) && member(b)) {
+    if (a.col === "A" && b.col === "B") pts = [R(a), P(g.busB - 7, a.y), P(g.busB - 7, b.y - 7), P(b.x - 120, b.y - 7)];
+    else if (a.col === "B" && b.col === "A") pts = [L(a), P(g.busB - 7, a.y), P(g.busB - 7, b.y), R(b)];
+    else {
+      const bus = a.col === "A" ? g.busA : g.busB;
+      pts = [L(a), P(bus, a.y), P(bus, b.y), L(b)];
+    }
+  }
+  if (pts) return roundedPath(pts);
+  // 其余少见的组合（比如「你」直接连到某个成员）：一条直线
+  return "M" + (a.x + 120) + "," + a.y + " L" + (b.x - 120) + "," + b.y;
+}
+// 统计模式下每个节点第二行写的内容：这个成员各类任务做了几次。
+let flowStats = new Map();
+const WF_SHORT = {plan:"方案", dispatch:"派活", review:"审查", accept:"验收", call:"调用"};
+function statsByNode(wf) {
+  const out = new Map();
+  let total = 0;
+  for (const v of statsEdges()) {
+    out.set(v.to, v.lines.join(" · "));
+    total += v.total;
+  }
+  out.set(wf.commander, total ? "共派出 " + total + " 次" : "还没有派出任务");
+  return out;
 }
 function statsEdges() {
   const wf = state.workflow;
@@ -3916,8 +3998,9 @@ function statsEdges() {
   return [...map.values()]
     .sort((a, b) => a.agent.localeCompare(b.agent))
     .map(v => {
-      const lines = order.filter(k => v.counts[k]).map(k => WF_LABEL[k] + " ×" + v.counts[k]);
+      const lines = order.filter(k => v.counts[k]).map(k => WF_SHORT[k] + " ×" + v.counts[k]);
       return {
+        total: order.reduce((sum, k) => sum + (v.counts[k] || 0), 0),
         id: "stats-" + v.agent, from: wf.commander, to: v.agent, stats: true,
         label: lines.join(" · "), lines
       };
@@ -3929,14 +4012,38 @@ function edgeKey(e) {
   if (e.baseline) return "base@" + e.to;
   return (e.id || "edge") + "@" + (e.run_id || "");
 }
+// 线上的标签只写「做什么 · 多久」，任务标题放进悬停提示：标签短了才能各自贴在自己那段线上，不叠在一起。
 function buoyText(e) {
   const fallback = e.run_id ? runById(e.run_id) : null;
   const started = e.started || (fallback && fallback.started);
   const ended = e.ended || (fallback && fallback.ended);
-  return e.label + " · " + cut(e.title || (fallback && fallback.title) || "", 14) + " · " + fmtDur(started, e.recent ? ended : null);
+  const took = fmtDur(started, e.recent ? ended : null);
+  return e.label + (took && took !== "-" ? " · " + took : "");
+}
+function buoyTip(e) {
+  const fallback = e.run_id ? runById(e.run_id) : null;
+  const title = e.title || (fallback && fallback.title) || "";
+  return e.label + (title ? " · " + title : "");
+}
+// 给标签在它自己的线上找一个不压节点、不压别的标签的位置：从中点开始，向两头找。
+function buoyAnchor(path, len, w) {
+  const hit = (box, q, gap) => box.x < q.x + q.w + gap && q.x < box.x + box.w + gap &&
+    box.y < q.y + q.h + gap && q.y < box.y + box.h + gap;
+  const taken = buoyRefs.map(b => ({x:b.x, y:b.y, w:b.w, h:22}));
+  const fractions = [0.5];
+  for (let step = 0.04; step <= 0.4; step += 0.04) fractions.push(0.5 - step, 0.5 + step);
+  for (const f of fractions) {
+    const pt = path.getPointAtLength(len * f);
+    const box = {x: clamp(pt.x - w / 2, 6, Math.max(6, 1194 - w)), y: pt.y - 11, w, h: 22};
+    if (box.y < flowView.top + 2 || box.y + 22 > flowView.bottom - 2) continue;
+    if (flowNodeBoxes.some(q => hit(box, q, 3)) || taken.some(q => hit(box, q, 4))) continue;
+    return pt;
+  }
+  return path.getPointAtLength(len / 2);
 }
 function buildFlow(wf, edges) {
-  const pos = layoutNodes(wf.nodes || [], wf.commander);
+  const pos = layoutNodes(wf.nodes || [], wf.commander, wf.roles);
+  flowNodeBoxes = [...pos.values()].map(p => ({x:p.x - 120, y:p.y - 30, w:240, h:60}));
   nodeRefs = new Map();
   dotRefs = [];
   buoyRefs = [];
@@ -3973,7 +4080,7 @@ function buildFlow(wf, edges) {
     const p = pos.get(n.key);
     if (!p) continue;
     const nameText = fitText(n.label, 16, 200, 18);
-    const roleText = fitText(n.role, 12, 200);
+    const roleText = fitText(statsMode && flowStats.has(n.key) ? flowStats.get(n.key) : n.role, 12, 200);
     svg += '<g class="node' + (n.busy ? " busy" : "") + '" data-key="' + esc(n.key) + '" style="--c:' + n.color + '">' +
       "<title>" + esc(n.label) + " · " + esc(n.role) + "</title>" +
       '<rect x="' + (p.x - 120) + '" y="' + (p.y - 30) + '" width="240" height="60" rx="30"/>' +
@@ -3981,6 +4088,9 @@ function buildFlow(wf, edges) {
       '<text class="n-name" x="' + (p.x - 86) + '" y="' + (p.y - 2) + '">' + esc(nameText) + '</text>' +
       '<text class="n-role" x="' + (p.x - 86) + '" y="' + (p.y + 17) + '">' + esc(roleText) + '</text></g>';
   }
+  flowGrid.captions.forEach((text, i) => {
+    svg += '<text class="col-cap" x="' + flowGrid.cols[i] + '" y="' + flowGrid.capYs[i] + '" text-anchor="middle">' + esc(text) + '</text>';
+  });
   flowEl.innerHTML = svg;
   flowEl.setAttribute("viewBox", "0 " + flowView.top + " 1200 " + (flowView.bottom - flowView.top));
 
@@ -4033,14 +4143,17 @@ function buildFlow(wf, edges) {
   updateBuoys();
 }
 function addBuoy(e, path, len) {
-  const mid = path.getPointAtLength(len / 2);
   const text = buoyText(e);
   const w = textWidth(text, 12) + 24;
+  const mid = buoyAnchor(path, len, w);
   const x = clamp(mid.x - w / 2, 6, Math.max(6, 1194 - w));
   const y = mid.y - 11;
   const g = document.createElementNS(SVGNS, "g");
   g.setAttribute("class", "buoy");
   g.style.setProperty("--c", e.color);
+  const tip = document.createElementNS(SVGNS, "title");
+  tip.textContent = buoyTip(e);
+  g.appendChild(tip);
   const rect = document.createElementNS(SVGNS, "rect");
   rect.setAttribute("x", x); rect.setAttribute("y", y);
   rect.setAttribute("width", w); rect.setAttribute("height", "22");
@@ -4054,7 +4167,7 @@ function addBuoy(e, path, len) {
     g.style.cursor = "pointer";
   }
   flowEl.appendChild(g);
-  buoyRefs.push({edge:e, text, rect, textEl:txt, mid, w});
+  buoyRefs.push({edge:e, text, rect, textEl:txt, mid, w, x, y});
 }
 function addStaticLabel(path, len, text) {
   const mid = path.getPointAtLength(len / 2);
@@ -4156,27 +4269,60 @@ function updateBuoys() {
     b.textEl.textContent = text;
     b.w = textWidth(text, 12) + 24;
     const x = clamp(b.mid.x - b.w / 2, 6, Math.max(6, 1194 - b.w));
+    b.x = x;
     b.rect.setAttribute("width", b.w);
     b.rect.setAttribute("x", x);
     b.textEl.setAttribute("x", x + 12);
   }
 }
+// 这一轮走到哪一步。后端只给出粗略的阶段，这里把「刚做完、下一步等谁」也补上。
+const FLOW_STEPS = ["need","plan","decide","dispatch","accept","review"];
+function flowStep(wf) {
+  const by = {planning:["plan","now"], waiting_decision:["decide","wait"], dispatching:["dispatch","now"],
+    working:["dispatch","now"], accepting:["accept","now"], reviewing:["review","now"],
+    changes_requested:["review","bad"], approved:["done","done"]};
+  if (by[wf.stage]) return by[wf.stage];
+  const stepOf = {plan:"plan", dispatch:"dispatch", accept:"accept", review:"review"};
+  const run = wf.stage_run ? runById(wf.stage_run) : null;
+  if (wf.stage === "error") return [stepOf[run ? kindOf(run) : ""] || "dispatch", "bad"];
+  // 空闲：看最近做完的是什么，下一步就是等着做的
+  const last = state.runs.filter(r => r.ended && ["done","failed","lost","stopped"].includes(r.status))
+    .sort((a, b) => String(b.ended).localeCompare(String(a.ended)))[0];
+  const kind = last && last.status === "done" ? kindOf(last) : "";
+  if (kind === "dispatch") return ["accept", "wait"];
+  if (kind === "accept") return ["review", "wait"];
+  return ["", ""];
+}
+const FLOW_STEP_TIP = {now:"正在进行", wait:"等着处理", bad:"这一步出了问题", done:"已完成"};
+function paintFlowSteps(wf) {
+  const [step, mode] = flowStep(wf);
+  const at = step === "done" ? FLOW_STEPS.length : FLOW_STEPS.indexOf(step);
+  $("flow-steps").querySelectorAll("li").forEach((li, i) => {
+    if (!li.firstElementChild) { const span = document.createElement("span"); span.textContent = li.textContent; li.replaceChildren(span); }
+    const mine = i === at ? mode : (at > i ? "done" : "");
+    li.className = mine ? "is-" + mine : "";
+    if (i === at) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+    li.title = mine ? FLOW_STEP_TIP[mine] : "";
+  });
+}
 function renderFlow() {
   if (!state.workflow) return;
   const wf = state.workflow;
+  paintFlowSteps(wf);
   let edges = [{id:"need", from:"user", to:wf.commander, label:"需求", need:true}];
+  for (const n of wf.nodes || []) {
+    if (n.key === "user" || n.key === wf.commander) continue;
+    edges.push({id:"base", from:wf.commander, to:n.key, baseline:true});
+  }
   if (!statsMode) {
-    for (const n of wf.nodes || []) {
-      if (n.key === "user" || n.key === wf.commander) continue;
-      edges.push({id:"base", from:wf.commander, to:n.key, baseline:true});
-    }
     (wf.active_edges || []).forEach(e => edges.push(Object.assign({}, e, {active:true})));
     (wf.recent_edges || []).forEach(e => edges.push(Object.assign({}, e, {recent:true})));
   } else {
-    edges = edges.concat(statsEdges());
+    flowStats = statsByNode(wf);      // 统计模式：次数写在各自的节点里，线只留骨架
   }
   const sig = (wf.nodes || []).map(n => n.key + ":" + n.color + ":" + n.label).join("|") + "#" +
-    edges.map(e => edgeKey(e)).join("|") + "#" + (statsMode ? "stats" : "live");
+    edges.map(e => edgeKey(e)).join("|") + "#" +
+    (statsMode ? "stats:" + [...flowStats].map(([k, v]) => k + "=" + v).join(";") : "live");
   if (sig !== flowSig) {
     buildFlow(wf, edges);
     flowSig = sig;
