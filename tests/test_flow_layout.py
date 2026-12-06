@@ -42,25 +42,43 @@ class RoutingTest(unittest.TestCase):
         self.assertIn("[aYs[0] - 30 - 26].concat(aYs.slice(1).map((y, i) => (y + aYs[i]) / 2), [aYs[aYs.length - 1] + 30 + 12])", LAYOUT)
         self.assertIn("Math.round(i * (channels.length - 1) / (b.length - 1))", LAYOUT)     # 右列各行各占一条
 
-    def test_each_member_leaves_the_commander_from_its_own_port_and_turns_at_its_own_x(self):
-        self.assertIn("l.dy = sign * (list.length - j) * step;", LAYOUT)       # 走得最远的用最靠外的出口
-        self.assertIn("l.turnX = 560 + j * 10;", LAYOUT)                       # 而且最先拐弯，所以互不交叉
-        self.assertIn("const ups = legs.filter(l => l.t < 150).sort((p, q) => p.t - q.t);", LAYOUT)
-        self.assertIn("const downs = legs.filter(l => l.t > 150).sort((p, q) => q.t - p.t);", LAYOUT)
-        self.assertIn("Math.sqrt(900 - dy * dy)", LAYOUT)                      # 出口贴着总指挥右端的圆弧
-        self.assertIn("flowRoutes.set(l.key, {pts, turnX, bx, col: l.col});", LAYOUT)
+    def test_three_groups_leave_the_commander_from_three_sides(self):
+        self.assertIn('const exit = aYs.length && t === channels[0] ? "top" : aYs.length && t === channels[channels.length - 1] ? "bottom" : "right";', LAYOUT)
+        self.assertIn('if (l.exit === "top") pts = [P(l.portX, 120), P(l.portX, l.t), P(bx, l.t), P(bx, l.y), P(inX, l.y)];', LAYOUT)
+        self.assertIn('else if (l.exit === "bottom") pts = [P(l.portX, 180), P(l.portX, l.t), P(bx, l.t), P(bx, l.y), P(inX, l.y)];', LAYOUT)
 
-    def test_right_column_routes_turn_at_separate_x_between_the_columns(self):
-        self.assertIn("const bx = gapX + ((l.order || 0) - (b.length - 1) / 2) * 8;", LAYOUT)
+    def test_bands_of_different_members_cannot_touch(self):
+        # 每个成员的线最多错开 ±4（去程 0、回程 +4、交回给你 -4），所以一条带宽 8
+        step = int(re.search(r"const step = Math\.min\((\d+), 24 / list\.length\);", LAYOUT).group(1))
+        turn = int(re.search(r"l\.turnX = 558 \+ j \* (\d+);", LAYOUT).group(1))
+        between = int(re.search(r"\(b\.length - 1\) / 2\) \* (\d+);", LAYOUT).group(1))
+        port = int(re.search(r"l\.portX = 480 - j \* (\d+);", LAYOUT).group(1))
+        for spacing in (step, turn, between, port):
+            self.assertGreater(spacing, 8)
+        self.assertIn("pts = along(e.from, 4).reverse();", ROUTING)
+        self.assertIn("along(e.from, -4).reverse()", ROUTING)
+
+    def test_farthest_route_takes_the_outermost_port_and_turns_first(self):
+        self.assertIn("l.dy = sign * (list.length - j) * step;", LAYOUT)
+        self.assertIn("fan(side.filter(l => l.t < 150).sort((p, q) => p.t - q.t), -1);", LAYOUT)
+        self.assertIn("fan(side.filter(l => l.t > 150).sort((p, q) => q.t - p.t), 1);", LAYOUT)
+
+    def test_line_ends_sit_on_the_node_edges(self):
+        self.assertIn("first.x = 420 + 90 + Math.sqrt(Math.max(0, 900 - (first.y - 150) * (first.y - 150)));", ROUTING)
+        self.assertIn('else first.y = route.exit === "top" ? 120 : 180;', ROUTING)
+        self.assertIn("last.x = route.inX;", ROUTING)
+
+    def test_hand_backs_to_the_user_each_take_their_own_height(self):
+        self.assertIn("const clear = route && Math.abs(route.t - 150) > 34;", ROUTING)
+        self.assertIn('P(b.x, route.exit === "top" ? b.y - 30 : b.y + 30)', ROUTING)
+        self.assertIn("P(b.x, near.y < 150 ? b.y - 30 : b.y + 30)", ROUTING)
 
     def test_no_shared_trunk_or_lanes_remain(self):
         for gone in ("busA", "gapY", "FLOW_LANES", "assignLanes", "e.lane"):
             self.assertFalse(gone in FLOW_JS, gone)
 
-    def test_out_and_back_run_side_by_side_on_the_member_s_own_route(self):
+    def test_routes_are_rounded_orthogonal_polylines(self):
         self.assertIn("pts = along(e.to, 0);", ROUTING)
-        self.assertIn("pts = along(e.from, 5).reverse();", ROUTING)
-        self.assertIn("along(e.from, -5).reverse().slice(0, -2)", ROUTING)     # 交回给「你」的线
         self.assertIn("if (pts && pts.length > 1) return roundedPath(pts);", ROUTING)
 
     def test_lines_take_the_member_colour(self):

@@ -3908,31 +3908,39 @@ function layoutNodes(nodes, commander, roles) {
   const b = cols[1] || [];
   const channelOf = i => channels[b.length === 1 ? Math.floor((channels.length - 1) / 2)
     : Math.round(i * (channels.length - 1) / (b.length - 1))];
-  // 先定每条路离开总指挥后往哪个高度走，再分出口：走得最远的用最靠外的出口、最先拐弯，这样彼此不交叉
+  // 每条路从总指挥的哪一边出来：
+  //   绕左列上方的从顶边出，绕下方的从底边出，其余的（去左列的、穿空隙的）从右边出。
+  // 这样三拨线一开始就分在三个方向上。每个成员的路要留出一条「带」的宽度（去程、回程、交回给你，各错开 4），
+  // 所以右边的出口间隔 11、拐弯处间隔 16，带和带之间不会碰到。
   const legs = [];
-  (cols[0] || []).forEach(nd => legs.push({key: nd.key, col: "A", y: pos.get(nd.key).y, t: pos.get(nd.key).y}));
-  b.forEach((nd, i) => legs.push({key: nd.key, col: "B", y: pos.get(nd.key).y, t: channelOf(i), order: i}));
-  const ups = legs.filter(l => l.t < 150).sort((p, q) => p.t - q.t);
-  const downs = legs.filter(l => l.t > 150).sort((p, q) => q.t - p.t);
-  const fan = (list, sign) => list.forEach((l, j) => {
-    const step = Math.min(7, 26 / list.length);
-    l.dy = sign * (list.length - j) * step;
-    l.turnX = 560 + j * 10;
+  (cols[0] || []).forEach(nd => legs.push({key: nd.key, col: "A", y: pos.get(nd.key).y, t: pos.get(nd.key).y, exit: "right"}));
+  b.forEach((nd, i) => {
+    const t = channelOf(i);
+    const exit = aYs.length && t === channels[0] ? "top" : aYs.length && t === channels[channels.length - 1] ? "bottom" : "right";
+    legs.push({key: nd.key, col: "B", y: pos.get(nd.key).y, t, order: i, exit});
   });
-  fan(ups, -1);
-  fan(downs, 1);
+  const side = legs.filter(l => l.exit === "right");
+  const fan = (list, sign) => list.forEach((l, j) => {
+    const step = Math.min(11, 24 / list.length);
+    l.dy = sign * (list.length - j) * step;              // 走得最远的用最靠外的出口
+    l.turnX = 558 + j * 16;                              // 而且最先拐弯，所以彼此不交叉
+  });
+  fan(side.filter(l => l.t < 150).sort((p, q) => p.t - q.t), -1);
+  fan(side.filter(l => l.t > 150).sort((p, q) => q.t - p.t), 1);
+  ["top", "bottom"].forEach(exit => legs.filter(l => l.exit === exit).forEach((l, j) => { l.portX = 480 - j * 18; }));
   const P = (x, y) => ({x, y});
   const gapX = xs.length === 2 ? (xs[0] + 120 + xs[1] - 120) / 2 : 0;
   flowRoutes = new Map();
   for (const l of legs) {
     const dy = l.dy || 0, turnX = l.turnX || 600;
-    const start = P(420 + 90 + Math.sqrt(900 - dy * dy), 150 + dy);            // 总指挥右端是半圆，出口贴着圆弧
     const inX = (l.col === "A" ? xs[0] : xs[1]) - 120;
-    const bx = gapX + ((l.order || 0) - (b.length - 1) / 2) * 8;               // 两列之间各拐各的
-    const pts = l.col === "A"
-      ? [start, P(turnX, 150 + dy), P(turnX, l.y), P(inX, l.y)]
-      : [start, P(turnX, 150 + dy), P(turnX, l.t), P(bx, l.t), P(bx, l.y), P(inX, l.y)];
-    flowRoutes.set(l.key, {pts, turnX, bx, col: l.col});
+    const bx = gapX + ((l.order || 0) - (b.length - 1) / 2) * 12;              // 两列之间各拐各的
+    let pts;
+    if (l.exit === "top") pts = [P(l.portX, 120), P(l.portX, l.t), P(bx, l.t), P(bx, l.y), P(inX, l.y)];
+    else if (l.exit === "bottom") pts = [P(l.portX, 180), P(l.portX, l.t), P(bx, l.t), P(bx, l.y), P(inX, l.y)];
+    else if (l.col === "A") pts = [P(540, 150 + dy), P(turnX, 150 + dy), P(turnX, l.y), P(inX, l.y)];
+    else pts = [P(540, 150 + dy), P(turnX, 150 + dy), P(turnX, l.t), P(bx, l.t), P(bx, l.y), P(inX, l.y)];
+    flowRoutes.set(l.key, {pts, exit: l.exit, inX, t: l.t});
   }
   flowGrid = {cols: xs, captions, lowY: 150 + 30 + 16, gapX,
     capYs: cols.map(col => rowY(0, col.length) - 30 - 8)};                    // 每列的小标题贴在自己那一列的上方
@@ -3972,18 +3980,38 @@ function pathFor(e, pos) {
   const L = n => ({x: n.x - 120, y: n.y}), R = n => ({x: n.x + 120, y: n.y});
   const P = (x, y) => ({x, y});
   const member = n => n.col === "A" || n.col === "B";
-  // 沿某个成员自己的路走，整体错开 o：去程走正中，回程错开 5，和去程并排
-  const along = (key, o) => (flowRoutes.get(key) || {pts: []}).pts.map(p => P(p.x + o, p.y + o));
+  // 沿某个成员自己的路走，整体错开 o：去程走正中，回程错开 4，和去程并排。
+  // 两头要落回节点的边上：总指挥那头按出口所在的边对齐（右端是半圆），成员那头落在节点左端。
+  const along = (key, o) => {
+    const route = flowRoutes.get(key);
+    if (!route) return [];
+    const pts = route.pts.map(p => P(p.x + o, p.y + o));
+    const first = pts[0], last = pts[pts.length - 1];
+    if (route.exit === "right") first.x = 420 + 90 + Math.sqrt(Math.max(0, 900 - (first.y - 150) * (first.y - 150)));
+    else first.y = route.exit === "top" ? 120 : 180;
+    last.x = route.inX;
+    return pts;
+  };
   let pts = null;
   if (a.col === "user" && b.col === "cmd") pts = [R(a), L(b)];
   else if (a.col === "cmd" && member(b)) pts = along(e.to, 0);
-  else if (member(a) && b.col === "cmd") pts = along(e.from, 5).reverse();
+  else if (member(a) && b.col === "cmd") pts = along(e.from, 4).reverse();
   else if (member(a) && b.col === "user") {
-    // 回到「你」：沿自己的路退到总指挥跟前那个拐弯处，再从总指挥下方绕过去，从下面进「你」
+    // 交回给「你」：沿自己的路退回来，快到总指挥时不拐进去，接着往左，从总指挥的上方或下方过去进「你」。
+    // 这条路本来在总指挥上方的就从上面过、进「你」的顶边，在下方的就从下面过、进底边，所以各走各的高度，互不重叠。
     const route = flowRoutes.get(e.from);
-    const back = along(e.from, -5).reverse().slice(0, -2);
-    const x = (route ? route.turnX : 600) - 5;
-    pts = back.concat([P(x, g.lowY), P(b.x, g.lowY), P(b.x, b.y + 30)]);
+    const all = along(e.from, -4).reverse();
+    const clear = route && Math.abs(route.t - 150) > 34;        // 这条路的横段是不是已经在总指挥的上方或下方
+    if (route && route.exit !== "right") {
+      const near = all[all.length - 2];
+      pts = all.slice(0, -1).concat([P(b.x, near.y), P(b.x, route.exit === "top" ? b.y - 30 : b.y + 30)]);
+    } else if (route && clear) {
+      const near = all[all.length - 3];
+      pts = all.slice(0, -2).concat([P(b.x, near.y), P(b.x, near.y < 150 ? b.y - 30 : b.y + 30)]);
+    } else if (route) {
+      const near = all[all.length - 2];                         // 正对着总指挥的那条：只能先下到它下方再过去
+      pts = all.slice(0, -1).concat([P(near.x, g.lowY), P(b.x, g.lowY), P(b.x, b.y + 30)]);
+    }
   } else if (member(a) && member(b)) {
     // 成员之间（比如审查打回给执行的人）：走两列之间，或者同一列左边
     const x = a.col !== b.col ? g.gapX - 14 : (a.col === "A" ? g.cols[0] : g.cols[1]) - 120 - 14;
