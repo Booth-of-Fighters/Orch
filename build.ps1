@@ -30,7 +30,8 @@ function Get-OrchPython {
 }
 
 function Get-Tool([string]$Name) {
-    $tool = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue
+    # PATH 里可能有好几份（如 CI 机器上的 hostedtoolcache 和系统自带的 node），取第一份。
+    $tool = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $tool) {
         throw "找不到 $Name。请先安装并把它放进 PATH。"
     }
