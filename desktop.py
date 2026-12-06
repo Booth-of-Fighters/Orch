@@ -485,6 +485,52 @@ def _evaluate_js_async(window, script: str, name: str = "orch-js") -> None:
 _memory_target_warned = False
 
 
+def _window_pinned(window) -> bool:
+    """窗口现在是不是置顶的。优先看我们自己记的那一笔（_set_window_on_top 记的），没有再问 pywebview。"""
+    mark = getattr(window, "_orch_pinned", None)
+    if mark is not None:
+        return bool(mark)
+    try:
+        return bool(window.on_top)
+    except Exception:
+        return False
+
+
+def _set_window_on_top(window, pinned: bool) -> None:
+    """把窗口设成置顶 / 取消置顶。
+
+    不能直接写 window.on_top = …：pywebview 在 Windows 上会从「调用它的那个线程」直接去改窗口的 TopMost
+    （别的窗口操作——显示、隐藏、最小化、移动、改大小——它都会先切回窗口线程，唯独这个没有）。
+    我们是在页面的 js_api 调用线程、或本机 HTTP 钩子的线程里调的，跨线程改窗口会让程序卡死或崩掉。
+    这里自己用 BeginInvoke 把这一下投递到窗口线程，不等结果，所以也不会卡住调用方。
+    """
+    pinned = bool(pinned)
+    try:
+        window._orch_pinned = pinned
+    except Exception:
+        pass
+    form = getattr(window, "native", None) if os.name == "nt" else None
+    if form is None:                       # 不是 Windows，或者窗口还没建出来：交给 pywebview（这时它不会碰窗口线程）
+        try:
+            window.on_top = pinned
+        except Exception as exc:
+            _log(f"置顶切换失败：{exc}")
+        return
+    try:
+        import clr  # noqa: F401  pythonnet；pywebview 已经加载过
+        from System import Action
+
+        def apply():
+            try:
+                form.TopMost = pinned
+            except Exception as exc:       # 在窗口线程里抛出去会弹未处理异常，必须就地吞掉
+                _log(f"置顶切换失败：{exc}")
+
+        form.BeginInvoke(Action(apply))
+    except Exception as exc:
+        _log(f"置顶切换没能交给窗口线程：{exc}")
+
+
 def _set_webview_memory_target(window, low: bool) -> bool:
     """窗口看不见时请 WebView2 把内存占用目标调低，回来时调回正常。返回这次有没有把请求交出去。
 
@@ -1170,11 +1216,8 @@ class Shell:
             window = self.window
         if window is None:
             return False
-        try:
-            pinned = not bool(window.on_top)
-            window.on_top = pinned
-        except Exception:
-            pinned = False
+        pinned = not _window_pinned(window)
+        _set_window_on_top(window, pinned)
         if persist:
             try:
                 win = self.app.data.setdefault("window", {})
@@ -1201,10 +1244,10 @@ class Shell:
 
     def _mode_hook(self, payload):
         payload = payload or {}
-        result = {"pinned": bool(self.window.on_top) if self.window is not None else False}
+        result = {"pinned": _window_pinned(self.window) if self.window is not None else False}
         if "pinned" in payload and self.window is not None:
-            self.window.on_top = bool(payload["pinned"])
-            result["pinned"] = bool(self.window.on_top)
+            _set_window_on_top(self.window, bool(payload["pinned"]))
+            result["pinned"] = _window_pinned(self.window)
             try:
                 win = self.app.data.setdefault("window", {})
                 win["pinned"] = result["pinned"]
