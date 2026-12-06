@@ -140,11 +140,21 @@ button[hidden]{display:none}
 .n-role.n-live{fill:var(--text)}
 .node.has-run{cursor:pointer}
 .node.busy{animation:nodeBreath 2.4s ease-in-out infinite}
-.edge-line{fill:none;stroke:var(--line-2);stroke-width:1.4;stroke-dasharray:4 6}
-.edge.need .edge-line{stroke:var(--line-2)}
-.edge.stats .edge-line{stroke:var(--line-2);animation:none}
-.edge.on .edge-line,.edge.recent .edge-line{stroke:var(--c);stroke-width:2;stroke-dasharray:none;filter:drop-shadow(0 0 6px var(--c));animation:none;opacity:1}
-.edge.hl .edge-line{stroke:var(--c);stroke-width:2;stroke-dasharray:none;filter:drop-shadow(0 0 7px var(--c));opacity:1}
+/* 管道：外圈一道边、里面是空的管腔；有任务时管腔里有一股带颜色的水往任务的方向流。 */
+.pipe-rim,.pipe-core,.pipe-flow{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.pipe-rim{stroke:var(--line-interactive);stroke-width:11;opacity:.55}
+.pipe-core{stroke:var(--reading-bg);stroke-width:8.4}
+[data-theme="lumen"] .pipe-core{stroke:#F3F1FB}                                       /* 浅色主题：管腔也是浅的，不是一根黑管 */
+[data-theme="lumen"] .pipe-rim{opacity:.7}
+[data-theme="lumen"] .pipe-flow{stroke:color-mix(in srgb,var(--c) 70%,#2A2450)}       /* 浅底上把水压深一点，浅色成员的水也看得清 */
+.pipe-flow{stroke:var(--c);stroke-width:4.6;opacity:0}
+.edge.flowing .pipe-flow{opacity:1;stroke-dasharray:15 9 5 9;animation:pipeFlow 1.15s linear infinite;filter:drop-shadow(0 0 5px var(--c))}
+.edge.flowing.recent .pipe-flow{opacity:.62;animation-duration:2.3s;filter:none}      /* 刚流过去的：慢一点、淡一点 */
+.edge.flowing .pipe-rim{stroke:var(--c);opacity:.5}
+.edge.hl .pipe-rim{stroke:var(--c);opacity:.9}
+@keyframes pipeFlow{to{stroke-dashoffset:-38}}                                        /* 38 = 一组虚线的总长，循环起来不跳 */
+@media (prefers-reduced-motion:reduce){.edge.flowing .pipe-flow{animation:none;stroke-dasharray:none}}
+:root[data-vram="saver"] .edge.flowing .pipe-flow{filter:none}                        /* 省显存：水照流，不加辉光 */
 .buoy{cursor:pointer}
 .buoy rect{fill:var(--card);stroke:color-mix(in srgb,var(--c) 55%,var(--line-2));stroke-width:1}
 .buoy:hover rect{stroke:var(--c)}
@@ -3921,7 +3931,7 @@ function layoutNodes(nodes, commander, roles) {
   });
   const side = legs.filter(l => l.exit === "right");
   const fan = (list, sign) => list.forEach((l, j) => {
-    const step = Math.min(11, 24 / list.length);
+    const step = Math.min(14, 28 / list.length);
     l.dy = sign * (list.length - j) * step;              // 走得最远的用最靠外的出口
     l.turnX = 558 + j * 16;                              // 而且最先拐弯，所以彼此不交叉
   });
@@ -3976,52 +3986,24 @@ function pathFor(e, pos) {
     return "M" + sx + "," + (a.y - 12) + " C" + (sx + 110 * dir) + "," + (a.y - up) + " " +
       (sx + 110 * dir) + "," + (a.y + down) + " " + sx + "," + (a.y + 12);
   }
-  const g = flowGrid;
   const L = n => ({x: n.x - 120, y: n.y}), R = n => ({x: n.x + 120, y: n.y});
   const P = (x, y) => ({x, y});
   const member = n => n.col === "A" || n.col === "B";
-  // 沿某个成员自己的路走，整体错开 o：去程走正中，回程错开 4，和去程并排。
-  // 两头要落回节点的边上：总指挥那头按出口所在的边对齐（右端是半圆），成员那头落在节点左端。
-  const along = (key, o) => {
+  // 每个成员一根管道，沿它自己的路走。两头落在节点的边上：总指挥那头按出口所在的边对齐（右端是半圆）。
+  const along = key => {
     const route = flowRoutes.get(key);
     if (!route) return [];
-    const pts = route.pts.map(p => P(p.x + o, p.y + o));
-    const first = pts[0], last = pts[pts.length - 1];
+    const pts = route.pts.map(p => P(p.x, p.y));
+    const first = pts[0];
     if (route.exit === "right") first.x = 420 + 90 + Math.sqrt(Math.max(0, 900 - (first.y - 150) * (first.y - 150)));
-    else first.y = route.exit === "top" ? 120 : 180;
-    last.x = route.inX;
     return pts;
   };
   let pts = null;
   if (a.col === "user" && b.col === "cmd") pts = [R(a), L(b)];
-  else if (a.col === "cmd" && member(b)) pts = along(e.to, 0);
-  else if (member(a) && b.col === "cmd") pts = along(e.from, 4).reverse();
-  else if (member(a) && b.col === "user") {
-    // 交回给「你」：沿自己的路退回来，快到总指挥时不拐进去，接着往左，从总指挥的上方或下方过去进「你」。
-    // 这条路本来在总指挥上方的就从上面过、进「你」的顶边，在下方的就从下面过、进底边，所以各走各的高度，互不重叠。
-    const route = flowRoutes.get(e.from);
-    const all = along(e.from, -4).reverse();
-    const clear = route && Math.abs(route.t - 150) > 34;        // 这条路的横段是不是已经在总指挥的上方或下方
-    if (route && route.exit !== "right") {
-      const near = all[all.length - 2];
-      pts = all.slice(0, -1).concat([P(b.x, near.y), P(b.x, route.exit === "top" ? b.y - 30 : b.y + 30)]);
-    } else if (route && clear) {
-      const near = all[all.length - 3];
-      pts = all.slice(0, -2).concat([P(b.x, near.y), P(b.x, near.y < 150 ? b.y - 30 : b.y + 30)]);
-    } else if (route) {
-      const near = all[all.length - 2];                         // 正对着总指挥的那条：只能先下到它下方再过去
-      pts = all.slice(0, -1).concat([P(near.x, g.lowY), P(b.x, g.lowY), P(b.x, b.y + 30)]);
-    }
-  } else if (member(a) && member(b)) {
-    // 成员之间（比如审查打回给执行的人）：走两列之间，或者同一列左边
-    const x = a.col !== b.col ? g.gapX - 14 : (a.col === "A" ? g.cols[0] : g.cols[1]) - 120 - 14;
-    if (a.col === "A" && b.col === "B") pts = [R(a), P(x, a.y), P(x, b.y - 8), P(b.x - 120, b.y - 8)];
-    else if (a.col === "B" && b.col === "A") pts = [P(a.x - 120, a.y - 8), P(x, a.y - 8), P(x, b.y), R(b)];
-    else pts = [P(a.x - 120, a.y - 8), P(x, a.y - 8), P(x, b.y - 8), P(b.x - 120, b.y - 8)];
-  }
-  if (pts && pts.length > 1) return roundedPath(pts);
-  // 其余少见的组合（比如「你」直接连到某个成员）：一条直线
-  return "M" + (a.x + 120) + "," + a.y + " L" + (b.x - 120) + "," + b.y;
+  else if (a.col === "cmd" && b.col === "user") pts = [L(a), R(b)];
+  else if (a.col === "cmd" && member(b)) pts = along(e.to);
+  else if (member(a) && b.col === "cmd") pts = along(e.from).reverse();   // 倒着画，水流的方向就是往回
+  return pts && pts.length > 1 ? roundedPath(pts) : null;      // 成员之间没有直通的管道，都经总指挥
 }
 // 统计模式下每个节点第二行写的内容：这个成员各类任务做了几次。
 let flowStats = new Map();
@@ -4059,7 +4041,8 @@ function statsEdges() {
     });
 }
 function edgeKey(e) {
-  if (e.need) return "need@need";
+  if (e.need) return "need@" + (e.flow ? e.flow.dir : "idle");
+  if (e.baseline) return "pipe@" + (e.flow && e.flow.dir === "back" ? e.from : e.to) + "@" + (e.flow ? e.flow.dir : "idle");
   if (e.stats) return "stats@" + e.to + "@" + (e.label || "");
   if (e.baseline) return "base@" + e.to;
   return (e.id || "edge") + "@" + (e.run_id || "");
@@ -4071,6 +4054,32 @@ function buoyText(e) {
   const ended = e.ended || (fallback && fallback.ended);
   const took = fmtDur(started, e.recent ? ended : null);
   return e.label + (took && took !== "-" ? " · " + took : "");
+}
+// 管道里的水流：每个成员一根管道（外加「你 ↔ 总指挥」一根），有任务时水往任务的方向流。
+//   总指挥派出去的任务：水从总指挥流向成员；成员交回来：水从成员流回总指挥。
+//   交回给「你」的（方案呈交裁定、审查通过）：成员 → 总指挥，再 总指挥 → 你。
+//   成员之间的（审查打回返工）：也经总指挥转，审查的人 → 总指挥 → 执行的人。
+// 同一根管道同时有两个方向时，正在进行的优先于刚结束的。
+function pipeFlows(wf) {
+  const flows = new Map();
+  const set = (key, dir, e, active) => {
+    const had = flows.get(key);
+    if (!had || (active && !had.active)) flows.set(key, {dir, active, color: agentColor(e.to === key ? e.to : e.from === key ? e.from : key)});
+  };
+  for (const e of wf.active_edges || []) {
+    if (e.to && e.to !== wf.commander && e.to !== "user") set(e.to, "out", e, true);
+  }
+  for (const e of wf.recent_edges || []) {
+    if (!e.from || e.from === wf.commander || e.from === "user") continue;
+    set(e.from, "back", e, false);
+    if (e.to === "user") flows.set("user", flows.get("user") || {dir: "back", active: false, color: agentColor(e.from)});
+    else if (e.to && e.to !== wf.commander) flows.set(e.to, flows.get(e.to) || {dir: "out", active: false, color: agentColor(e.from)});
+  }
+  return flows;
+}
+function flowEvents(wf) {
+  return (wf.active_edges || []).map(e => Object.assign({}, e, {active: true}))
+    .concat((wf.recent_edges || []).map(e => Object.assign({}, e, {recent: true})));
 }
 // 每个成员手上的事写在它自己的节点里，不放在线上：几条线并排走同一段时，线上的标签分不清是谁的，也没有地方摆。
 // 一个成员同时有「正在做的」和「刚结束的」，先显示正在做的。
@@ -4118,17 +4127,15 @@ function buildFlow(wf, edges) {
     return markers.get(color);
   };
   edges.forEach(e => {
-    // 线的颜色跟着成员走：总指挥派出去的线用对方的颜色，回来的线用自己的颜色。
-    // 这样并排的几条线一眼能分出各是谁的；原来派出去的线全是总指挥的颜色。
-    const who = (e.stats || e.baseline || e.from === wf.commander) ? e.to : e.from;
-    e.hlColor = e.need ? agentColor("user") : agentColor(who);
-    e.color = e.need ? "var(--user)" : agentColor(who);
-    e.marker = markerId((e.active || e.recent) ? e.hlColor : baseline);
-    e.markerHl = markerId(e.hlColor);
+    // 水的颜色跟着成员走：这根管道连的是谁，就用谁的颜色。
+    const who = e.from === wf.commander || e.from === "user" ? e.to : e.from;
+    e.color = e.flow ? e.flow.color : e.need ? "var(--user)" : agentColor(who);
+    e.hlColor = e.color;
+    e.marker = e.flow ? markerId(e.color) : "";       // 只有水在流的管道，下游那头才有箭头
   });
   let svg = "<defs>";
   for (const [color, id] of markers) {
-    svg += '<marker id="' + id + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">' +
+    svg += '<marker id="' + id + '" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto">' +
       '<path d="M0,0 L10,5 L0,10 L2.8,5 Z" fill="' + color + '"/></marker>';
   }
   svg += "</defs>";
@@ -4137,11 +4144,12 @@ function buildFlow(wf, edges) {
     if (!d) continue;
     e.d = d;
     e.key = edgeKey(e);
-    const cls = "edge" + (e.need ? " need" : "") + (e.stats ? " stats" : "") + (e.active ? " on" : "") + (e.recent ? " recent" : "");
-    const marker = "url(#" + e.marker + ")";
-    const markerHl = "url(#" + e.markerHl + ")";
+    const cls = "edge pipe" + (e.need ? " need" : "") + (e.flow ? " flowing" + (e.flow.active ? " on" : " recent") : "");
+    const marker = e.marker ? "url(#" + e.marker + ")" : "";
+    const markerHl = marker;
     svg += '<g class="' + cls + '" data-key="' + esc(e.key) + '" data-from="' + esc(e.from) + '" data-to="' + esc(e.to) + '" data-marker="' + marker + '" data-marker-hl="' + markerHl + '" style="--c:' + e.color + '">' +
-      '<path class="edge-line" d="' + d + '" marker-end="' + marker + '"/></g>';
+      '<path class="pipe-rim" d="' + d + '"/><path class="pipe-core" d="' + d + '"/>' +
+      '<path class="edge-line pipe-flow" d="' + d + '"' + (marker ? ' marker-end="' + marker + '"' : '') + '/></g>';
   }
   for (const n of wf.nodes || []) {
     const p = pos.get(n.key);
@@ -4175,21 +4183,8 @@ function buildFlow(wf, edges) {
     let len = 0;
     try { len = path.getTotalLength(); } catch (err) { len = 0; }
     e.len = len;
-    if (len > 0 && (e.active || e.recent) && !reduced) {
-      const count = e.recent ? 1 : 3;
-      for (let i = 0; i < count; i++) {
-        const dot = document.createElementNS(SVGNS, "circle");
-        dot.setAttribute("class", "dotp");
-        dot.setAttribute("r", "3");
-        dot.setAttribute("fill", "currentColor");
-        dot.style.color = e.color;
-        dot.style.filter = "drop-shadow(0 0 5px " + e.color + ")";
-        g.appendChild(dot);
-        dotRefs.push({path, len, off:i / count, el:dot});
-      }
-    }
   });
-  flowLive = liveByNode(wf, edges);
+  flowLive = statsMode ? new Map() : liveByNode(wf, flowEvents(wf));
   paintNodeStatus();
   const need = edges.find(e => e.need);
   if (need && need.len > 0) {
@@ -4239,7 +4234,7 @@ function addStaticLabel(path, len, text) {
   const t = document.createElementNS(SVGNS, "text");
   t.setAttribute("class", "stat-label");
   t.setAttribute("x", mid.x);
-  t.setAttribute("y", mid.y - 7);
+  t.setAttribute("y", mid.y - 11);          // 管道半宽 5.5，字放在管道上沿之上
   t.textContent = text;
   flowEl.appendChild(t);
 }
@@ -4379,15 +4374,18 @@ function renderFlow() {
     if (n.key === "user" || n.key === wf.commander) continue;
     edges.push({id:"base", from:wf.commander, to:n.key, baseline:true});
   }
-  if (!statsMode) {
-    (wf.active_edges || []).forEach(e => edges.push(Object.assign({}, e, {active:true})));
-    (wf.recent_edges || []).forEach(e => edges.push(Object.assign({}, e, {recent:true})));
-  } else {
-    flowStats = statsByNode(wf);      // 统计模式：次数写在各自的节点里，线只留骨架
+  const flows = statsMode ? new Map() : pipeFlows(wf);
+  for (const e of edges) {
+    const flow = flows.get(e.need ? "user" : e.to);
+    if (!flow) continue;
+    e.flow = flow;
+    if (flow.dir === "back") [e.from, e.to] = [e.to, e.from];      // 倒着画，水就往回流
   }
+  if (statsMode) flowStats = statsByNode(wf);      // 统计模式：次数写在各自的节点里，管道都是空的
   const sig = (wf.nodes || []).map(n => n.key + ":" + n.color + ":" + n.label).join("|") + "#" +
     edges.map(e => edgeKey(e)).join("|") + "#" +
-    (statsMode ? "stats:" + [...flowStats].map(([k, v]) => k + "=" + v).join(";") : "live");
+    (statsMode ? "stats:" + [...flowStats].map(([k, v]) => k + "=" + v).join(";")
+               : "live:" + [...flows].map(([k, f]) => k + f.dir + (f.active ? 1 : 0) + f.color).join(";"));
   if (sig !== flowSig) {
     buildFlow(wf, edges);
     flowSig = sig;
@@ -4403,7 +4401,7 @@ function renderFlow() {
       if (fresh) b.edge = fresh;
     }
     updateBuoys();
-    flowLive = liveByNode(wf, edges);
+    flowLive = statsMode ? new Map() : liveByNode(wf, flowEvents(wf));
     paintNodeStatus();
     paintHighlight();
   }
