@@ -16,7 +16,7 @@
 3. `harness/codex.py`：优先 `codex app-server`（备忘里的握手、会话、消息、审批），审批映射到 `approval` 事件、三档决定映射回 app-server 的回复；握手失败降级 `codex exec --json`（每条消息一个进程，`exec resume --last` 接上次），`protocol="turn"`。
 4. `harness/agy.py`：优先 `agy acp`；`session/request_permission` 映射三档；降级 `agy -p --input-format stream-json --output-format stream-json`。
 5. `harness/dsh.py`：优先 `dsh --profile sdk`（备忘 §1.4.2，带 `approval/request` 审批，映射三档）；降级回合模式时每条消息起一次 `dsh --profile headless --json --session-id <id>`（第一次没有 id，从事件里取），带 orch 的 `dsh-headless.patch.yml`（`--patch`，路径用 `orch.resource_path`）。
-6. 每个驱动：完全权限参数按备忘第 2 节；子进程用 `procs.spawn`（`procs.py` 由另一张单写，接口见规范 §5.2；测试会传入假的 `spawn`）；事件格式统一成 §6.2。
+6. 每个驱动：完全权限参数按备忘第 2 节（Claude 完全权限用 `--permission-mode bypassPermissions --dangerously-skip-permissions`）；子进程用 `procs.spawn`（它会处理 dsh 这类需要额外环境变量的垫片；自己拼命令时用 `procs.resolve_launch` + `procs.launch_env`，不要用 `resolve_command`）（`procs.py` 由另一张单写，接口见规范 §5.2；测试会传入假的 `spawn`）；事件格式统一成 §6.2。
 7. `harness/pool.py`：`SessionPool`（§6.1 代码块和后面的行为说明）。权限持久化不在这里做（运行时负责存 state），`set_permission` 只改内存并重启会话。
 8. `harness/__init__.py`：`DRIVERS = {"claude": ClaudeSession, "codex": CodexSession, "gemini": AgySession, "deepseek": DshSession}`，以及 `make_session(project_id, agent, root, permission, agent_cfg)`：按 agents.toml 里该 agent 的 `cmd[0]`（claude / codex / agy / dsh）选驱动，不按名字硬编码。
 9. 每个驱动写假进程测试 `tests/test_v07_harness_<agent>.py`（照 `tests/test_v07_harness.py` 的 `FakeClaude` 写法）：握手、流式文字、一次审批走完三档、打断、降级。
