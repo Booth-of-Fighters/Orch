@@ -27,11 +27,11 @@ const palettes = {
 };
 const acrylicSupported = process.platform === "win32" && Number(os.release().split(".")[2]) >= 22621;
 const layoutCSS = `
-  .topbar {
-    padding-right: max(16px, calc(100vw - env(titlebar-area-width, 100vw) + 8px));
+  html body .topbar {
+    padding-right: max(16px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px));
   }
-  .topbar .grow, .topbar .logo { app-region: drag; }
-  .topbar button { app-region: no-drag; }
+  html body .topbar .grow, html body .topbar .logo { app-region: drag; }
+  html body .topbar button, html body .topbar a, html body .topbar input, html body .topbar select { app-region: no-drag; }
 `;
 const runtime = new Runtime({ packaged: app.isPackaged, resourcesPath: process.resourcesPath });
 const settings = { close_behavior: "ask", theme: "twilight", vram: "standard" };
