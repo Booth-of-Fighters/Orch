@@ -151,11 +151,15 @@ button[hidden]{display:none}
 [data-theme="lumen"] .staff-g{stroke:#F3F1FB}                                         /* 浅色主题：谱纸是浅的 */
 .edge.flowing .staff-l{stroke:color-mix(in srgb,var(--c) 62%,var(--line-interactive));opacity:.9}
 .edge.hl .staff-l{stroke:var(--c);opacity:1}
-.note{color:var(--c);filter:drop-shadow(0 0 4px var(--c))}
+.note{color:var(--c)}
+.note{filter:drop-shadow(0 0 4px var(--c))}
+.note-tail{fill:none;stroke:color-mix(in srgb,var(--c) 55%,#fff);stroke-linecap:butt}  /* 尾迹：音符身后一道渐细渐淡的光，比谱线亮一档；看得出往哪边走 */
+.barline{fill:none;stroke:var(--c);stroke-width:.9}.barline.thick{stroke-width:2.8}    /* 终止线：谱线到这一头结束 */
 .note-shape ellipse,.note-shape polygon{fill:currentColor}                             /* 形状定义在 defs 里，<use> 引用时选择器只认 defs 里的原件，颜色靠 currentColor 传进去 */
 .note-shape path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round}
-.edge.recent .note{opacity:.6;filter:none}                                             /* 刚演完的：音符少一些、慢一些、淡一些 */
-[data-theme="lumen"] .note{color:color-mix(in srgb,var(--c) 68%,#2A2450);filter:none}   /* 浅底上把音符压深一点 */
+.edge.recent .note{opacity:.6;filter:none}.edge.recent .note-tails{opacity:.6}                                             /* 刚演完的：音符少一些、慢一些、淡一些 */
+[data-theme="lumen"] .note{color:color-mix(in srgb,var(--c) 68%,#2A2450);filter:none}
+[data-theme="lumen"] .note-tail{stroke:color-mix(in srgb,var(--c) 68%,#2A2450)}   /* 浅底上把音符压深一点 */
 :root[data-vram="saver"] .note{filter:none}                                           /* 省显存：音符照走，不加辉光 */
 .buoy{cursor:pointer}
 .buoy rect{fill:var(--card);stroke:color-mix(in srgb,var(--c) 55%,var(--line-2));stroke-width:1}
@@ -4071,36 +4075,81 @@ const NOTE_DEFS =
   '<g id="flow-note-bd" class="note-shape">' + NOTE_HEAD + '<ellipse cx="9.6" cy="-2.6" rx="3.4" ry="2.5" transform="rotate(-22 9.6 -2.6)"/>' +
     '<path d="M-3.1 1V13.5M6.5 -1.6V10.9"/><polygon points="-3.7,12.2 7.1,9.6 7.1,12 -3.7,14.6"/></g>';
 const NOTE_KINDS = ["e", "q", "b", "q", "e", "e", "b", "q"];
-const NOTE_LIFTS = [-2.6, 1.3, -1.3, 2.6, -3.9, 1.3, 3.9];      // 高低错开，落在线上或线间（半个线距 1.3 一级）
-// 在一条有任务的五线谱上放音符。隔 46（刚演完的隔 84）放一个，每秒走 60（刚演完的 30），所以谱线长短不同、音符的疏密和快慢是一样的。
-// 用 SVG 自带的 animateMotion 沿路径走，不用脚本每帧去挪；系统开了「减少动态效果」时音符停在谱线上不动。
+const NOTE_LIFTS = [-2.6, 1.3, -1.3, 2.6, 1.3, -2.6, -1.3];      // 高低错开，落在线上或线间（半个线距 1.3 一级）；不离中线太远，尾迹在中线上
+// 在一条有任务的五线谱上放音符。大约隔 46（刚演完的隔 84）放一个，每秒走 60（刚演完的 30），所以谱线长短不同、音符的疏密和快慢是一样的。
+// 用 SVG 自带的动画沿路径走，不用脚本每帧去挪；系统开了「减少动态效果」时音符停在谱线上不动。
+// 不画箭头，方向靠两样东西：
+//   尾迹——每个音符身后拖一道越来越细、越来越淡的光，截一帧静止的也看得出往哪边走；
+//   终止线——终点那头一细一粗两道竖线。
+// 尾迹不是每个音符各带一个：整条谱上只有三层虚线（长而细、中、短而粗，叠起来就是一头粗一头细），
+// 虚线的周期等于音符的间隔，和音符同步往前挪，所以拐弯时尾迹也贴着谱线走，音符再多也只多三个动画。
+const NOTE_TAILS = [[27, 1.4, 0.3], [18, 2.6, 0.42], [10, 3.8, 0.6]];      // [长, 粗, 不透明度]
+const NOTE_TAIL_LEAD = 3;                                                   // 尾迹的头离符头中心多远
 function addNotes(g, e, path) {
   const live = e.flow.active;
   const count = Math.max(1, Math.round(e.len / (live ? 46 : 84)));
-  const dur = e.len / (live ? 60 : 30);
+  const gap = e.len / count;                                               // 相邻两个音符实际隔多远
+  // 走一个间隔用的毫秒数取整，一整圈就是它的整数倍：音符和尾迹的周期严格对得上，页面开多久都不会错开
+  const beat = Math.max(1, Math.round(gap / (live ? 60 : 30) * 1000));
+  const sec = ms => (ms / 1000).toFixed(3) + "s";
+  const svgEl = (name, cls) => { const el = document.createElementNS(SVGNS, name); if (cls) el.setAttribute("class", cls); return el; };
+  const at = len => path.getPointAtLength(Math.max(0, Math.min(e.len, len)));
+  const angle = len => { const p = at(len - 1), q = at(len + 1); return Math.atan2(q.y - p.y, q.x - p.x); };
+  const tails = svgEl("g", "note-tails");
+  for (const [long, wide, alpha] of NOTE_TAILS) {
+    if (gap < long + 8) continue;
+    const tail = svgEl("path", "note-tail");
+    tail.setAttribute("d", e.d);
+    tail.setAttribute("stroke-width", wide);
+    tail.setAttribute("opacity", alpha);
+    tail.setAttribute("stroke-dasharray", long + " " + (gap - long).toFixed(3));
+    // 第 0 个音符走到 s 时，虚线的头要在 s − LEAD：偏移量 = 长 + LEAD − s
+    const from = long + NOTE_TAIL_LEAD;
+    if (reduced) {
+      tail.setAttribute("stroke-dashoffset", (from - gap / 2).toFixed(3));
+    } else {
+      const slide = svgEl("animate");
+      slide.setAttribute("attributeName", "stroke-dashoffset");
+      slide.setAttribute("from", from);
+      slide.setAttribute("to", (from - gap).toFixed(3));
+      slide.setAttribute("dur", sec(beat));
+      slide.setAttribute("begin", "0s");
+      slide.setAttribute("repeatCount", "indefinite");
+      tail.appendChild(slide);
+    }
+    tails.appendChild(tail);
+  }
+  g.appendChild(tails);
   let seed = 0;
   for (const ch of g.dataset.key) seed += ch.charCodeAt(0);       // 每个成员一段自己的旋律，重画时不变
   for (let i = 0; i < count; i++) {
-    const note = document.createElementNS(SVGNS, "g");
-    note.setAttribute("class", "note");
-    const use = document.createElementNS(SVGNS, "use");
     const lift = NOTE_LIFTS[(seed + i * 3) % NOTE_LIFTS.length];
+    const note = svgEl("g", "note");
+    const use = svgEl("use");
     use.setAttribute("href", "#flow-note-" + NOTE_KINDS[(seed + i) % NOTE_KINDS.length] + (lift < 0 ? "d" : ""));
     use.setAttribute("y", lift);
     note.appendChild(use);
     if (reduced) {
-      const pt = path.getPointAtLength((i + 0.5) / count * e.len);
-      note.setAttribute("transform", "translate(" + pt.x + " " + pt.y + ")");
+      const pt = at((i + 0.5) * gap);
+      note.setAttribute("transform", "translate(" + pt.x.toFixed(1) + " " + pt.y.toFixed(1) + ")");
     } else {
-      const move = document.createElementNS(SVGNS, "animateMotion");
+      const move = svgEl("animateMotion");
       move.setAttribute("path", e.d);
-      move.setAttribute("dur", dur.toFixed(2) + "s");
-      move.setAttribute("begin", (-(i / count) * dur).toFixed(2) + "s");
+      move.setAttribute("dur", sec(beat * count));
+      move.setAttribute("begin", "-" + sec(beat * i));
       move.setAttribute("repeatCount", "indefinite");
       note.appendChild(move);
     }
     g.appendChild(note);
   }
+  // 终止线：垂直于谱线，刚好跨过五根线。粗的贴着终点，细的在它前面一点。
+  const bar = (len, cls) => {
+    const p = at(len), a = angle(len), nx = -Math.sin(a) * 5.65, ny = Math.cos(a) * 5.65;
+    const line = svgEl("path", cls);
+    line.setAttribute("d", "M" + (p.x - nx).toFixed(1) + "," + (p.y - ny).toFixed(1) + " L" + (p.x + nx).toFixed(1) + "," + (p.y + ny).toFixed(1));
+    g.appendChild(line);
+  };
+  if (e.len > 24) { bar(e.len - 8.2, "barline"); bar(e.len - 3.4, "barline thick"); }
 }
 // 谱线上的音符往哪边走：每个成员一条五线谱（外加「你 ↔ 总指挥」一条），有任务时音符往任务的方向走。
 //   总指挥派出去的任务：音符从总指挥走向成员；成员交回来：音符从成员走回总指挥。
@@ -4167,37 +4216,23 @@ function buildFlow(wf, edges) {
   nodeRefs = new Map();
   dotRefs = [];
   buoyRefs = [];
-  const baseline = "var(--line-interactive)";
-  const markers = new Map([[baseline, "m-0"]]);
-  const markerId = color => {
-    if (!markers.has(color)) markers.set(color, "m-" + markers.size);
-    return markers.get(color);
-  };
   edges.forEach(e => {
     // 音符的颜色跟着成员走：这条谱线连的是谁，就用谁的颜色。
     const who = e.from === wf.commander || e.from === "user" ? e.to : e.from;
     e.color = e.flow ? e.flow.color : e.need ? "var(--user)" : agentColor(who);
     e.hlColor = e.color;
-    e.marker = e.flow ? markerId(e.color) : "";       // 只有在演奏的谱线，终点那头才有箭头
   });
-  let svg = "<defs>";
-  for (const [color, id] of markers) {
-    svg += '<marker id="' + id + '" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto">' +
-      '<path d="M0,0 L10,5 L0,10 L2.8,5 Z" fill="' + color + '"/></marker>';
-  }
-  svg += NOTE_DEFS + "</defs>";
+  let svg = "<defs>" + NOTE_DEFS + "</defs>";
   for (const e of edges) {
     const d = pathFor(e, pos);
     if (!d) continue;
     e.d = d;
     e.key = edgeKey(e);
     const cls = "edge staff" + (e.need ? " need" : "") + (e.flow ? " flowing" + (e.flow.active ? " on" : " recent") : "");
-    const marker = e.marker ? "url(#" + e.marker + ")" : "";
-    const markerHl = marker;
-    svg += '<g class="' + cls + '" data-key="' + esc(e.key) + '" data-from="' + esc(e.from) + '" data-to="' + esc(e.to) + '" data-marker="' + marker + '" data-marker-hl="' + markerHl + '" style="--c:' + e.color + '">' +
+    svg += '<g class="' + cls + '" data-key="' + esc(e.key) + '" data-from="' + esc(e.from) + '" data-to="' + esc(e.to) + '" style="--c:' + e.color + '">' +
       '<path class="staff-l s1" d="' + d + '"/><path class="staff-g g1" d="' + d + '"/>' +
       '<path class="staff-l s2" d="' + d + '"/><path class="staff-g g2" d="' + d + '"/>' +
-      '<path class="edge-line staff-l s3" d="' + d + '"' + (marker ? ' marker-end="' + marker + '"' : '') + '/></g>';
+      '<path class="edge-line staff-l s3" d="' + d + '"/></g>';
   }
   for (const n of wf.nodes || []) {
     const p = pos.get(n.key);
@@ -4465,9 +4500,6 @@ function paintHighlight() {
   flowEl.querySelectorAll(".edge").forEach(g => {
     const on = !!key && (g.dataset.from === key || g.dataset.to === key);
     g.classList.toggle("hl", on);
-    const path = g.querySelector(".edge-line");
-    const marker = on ? g.dataset.markerHl : g.dataset.marker;
-    if (path && marker) path.setAttribute("marker-end", marker);
   });
   document.querySelectorAll(".lane").forEach(l => {
     l.classList.toggle("is-highlighted", !!key && l.dataset.key === key);

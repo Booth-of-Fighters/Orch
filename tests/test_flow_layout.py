@@ -83,6 +83,7 @@ class ScoreTest(unittest.TestCase):
     """每条连线是一条五线谱；有任务时音符沿着谱线往任务的方向走。"""
 
     FLOWS = HTML[HTML.index("function noteFlows(wf) {"):HTML.index("function flowEvents(wf) {")]
+    NOTES = HTML[HTML.index("function addNotes(g, e, path) {"):HTML.index("// 谱线上的音符往哪边走")]
 
     def test_dispatch_flows_out_and_hand_in_flows_back(self):
         self.assertIn('set(e.to, "out", e, true);', self.FLOWS)
@@ -110,18 +111,16 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("if (len > 0 && e.flow) addNotes(g, e, path);", HTML)
 
     def test_notes_keep_the_same_density_and_speed_on_any_staff(self):
-        notes = HTML[HTML.index("function addNotes(g, e, path) {"):HTML.index("// 谱线上的音符往哪边走")]
-        self.assertIn("const count = Math.max(1, Math.round(e.len / (live ? 46 : 84)));", notes)
-        self.assertIn("const dur = e.len / (live ? 60 : 30);", notes)                 # 刚演完的：少一半、慢一半
-        self.assertIn('move.setAttribute("begin", (-(i / count) * dur).toFixed(2) + "s");', notes)
+        self.assertIn("const count = Math.max(1, Math.round(e.len / (live ? 46 : 84)));", self.NOTES)
+        self.assertIn("const gap = e.len / count;", self.NOTES)
+        self.assertIn("const beat = Math.max(1, Math.round(gap / (live ? 60 : 30) * 1000));", self.NOTES)   # 刚演完的：少一半、慢一半
 
     def test_notes_above_the_middle_line_have_stems_down(self):
-        notes = HTML[HTML.index("function addNotes(g, e, path) {"):HTML.index("// 谱线上的音符往哪边走")]
-        self.assertIn('(lift < 0 ? "d" : "")', notes)
+        self.assertIn('(lift < 0 ? "d" : "")', self.NOTES)
         for kind in ("q", "e", "b", "qd", "ed", "bd"):
             self.assertEqual(HTML.count('<g id="flow-note-%s" class="note-shape">' % kind), 1)
         lifts = [float(x) for x in re.search(r"const NOTE_LIFTS = \[([^\]]+)\]", HTML).group(1).split(",")]
-        self.assertTrue(all(abs(x) <= 3.9 and x != 0 for x in lifts))               # 都落在谱内，没有悬在正中分不出朝向的
+        self.assertTrue(all(abs(x) <= 2.6 and x != 0 for x in lifts))               # 离中线不远（尾迹在中线上），也不悬在正中
 
     def test_note_shapes_are_styled_where_use_can_see_them(self):
         # <use> 引用的形状只认 defs 里原件上的选择器，写成 .note ellipse 不生效（音符会变成黑的、没有符干）
@@ -129,20 +128,46 @@ class ScoreTest(unittest.TestCase):
         self.assertFalse(".note ellipse" in HTML)
 
     def test_notes_move_without_script_and_stand_still_under_reduced_motion(self):
-        notes = HTML[HTML.index("function addNotes(g, e, path) {"):HTML.index("// 谱线上的音符往哪边走")]
-        self.assertIn('document.createElementNS(SVGNS, "animateMotion")', notes)
-        self.assertIn("if (reduced) {", notes)
-        self.assertIn("path.getPointAtLength((i + 0.5) / count * e.len)", notes)
+        self.assertIn('svgEl("animateMotion")', self.NOTES)
+        self.assertIn("if (reduced) {", self.NOTES)
+        self.assertIn("const pt = at((i + 0.5) * gap);", self.NOTES)
         build = HTML[HTML.index("function buildFlow(wf, edges) {"):HTML.index("function addBuoy(")]
         self.assertFalse("dotRefs.push" in build)
 
-    def test_direction_is_not_motion_only(self):
-        self.assertIn('e.marker = e.flow ? markerId(e.color) : "";', HTML)        # 终点那头有箭头，音符不动时也看得出方向
-        self.assertIn('markerUnits="userSpaceOnUse"', HTML)                       # 中间那根谱线只有 0.9 粗，箭头不能按线宽缩
+    def test_there_are_no_arrowheads(self):
+        build = HTML[HTML.index("function buildFlow(wf, edges) {"):HTML.index("function addBuoy(")]
+        self.assertFalse("<marker" in build)
+        self.assertFalse("marker-end" in HTML)
+
+    def test_trails_show_direction_in_a_still_frame(self):
+        # 三层虚线，越长的越细越淡，头都对在符头后面：叠起来是一道朝后渐细的尾迹
+        tails = [list(map(float, t)) for t in re.findall(r"\[(\d+), ([\d.]+), ([\d.]+)\]", re.search(r"const NOTE_TAILS = (.+?);", HTML).group(1))]
+        self.assertEqual(len(tails), 3)
+        for (long1, wide1, alpha1), (long2, wide2, alpha2) in zip(tails, tails[1:]):
+            self.assertGreater(long1, long2)
+            self.assertLess(wide1, wide2)
+            self.assertLess(alpha1, alpha2)
+        self.assertIn('tail.setAttribute("stroke-dasharray", long + " " + (gap - long).toFixed(3));', self.NOTES)   # 周期 = 音符的间隔
+        self.assertIn("const from = long + NOTE_TAIL_LEAD;", self.NOTES)
+        self.assertIn('tail.setAttribute("stroke-dashoffset", (from - gap / 2).toFixed(3));', self.NOTES)            # 不动时也对在音符后面
+
+    def test_trails_stay_in_step_with_the_notes(self):
+        # 音符一圈 = beat × count 毫秒，尾迹一个周期 = beat 毫秒，都是整毫秒：页面开多久都不会错开
+        self.assertIn('slide.setAttribute("dur", sec(beat));', self.NOTES)
+        self.assertIn('slide.setAttribute("to", (from - gap).toFixed(3));', self.NOTES)
+        self.assertIn('move.setAttribute("dur", sec(beat * count));', self.NOTES)
+        self.assertIn('move.setAttribute("begin", "-" + sec(beat * i));', self.NOTES)
+        self.assertIn('const sec = ms => (ms / 1000).toFixed(3) + "s";', self.NOTES)
+
+    def test_destination_end_has_a_final_barline(self):
+        self.assertIn('if (e.len > 24) { bar(e.len - 8.2, "barline"); bar(e.len - 3.4, "barline thick"); }', self.NOTES)
+        self.assertIn("nx = -Math.sin(a) * 5.65, ny = Math.cos(a) * 5.65;", self.NOTES)     # 垂直于谱线，刚好跨过五根线
+        self.assertIn(".barline{fill:none;stroke:var(--c);stroke-width:.9}.barline.thick{stroke-width:2.8}", HTML)
 
     def test_light_theme_has_light_paper_and_darker_notes(self):
         self.assertIn('[data-theme="lumen"] .staff-g{stroke:#F3F1FB}', HTML)
         self.assertIn('[data-theme="lumen"] .note{color:color-mix(in srgb,var(--c) 68%,#2A2450);filter:none}', HTML)
+        self.assertIn('[data-theme="lumen"] .note-tail{stroke:color-mix(in srgb,var(--c) 68%,#2A2450)}', HTML)
 
     def test_saver_mode_drops_the_glow(self):
         self.assertIn(':root[data-vram="saver"] .note{filter:none}', HTML)
