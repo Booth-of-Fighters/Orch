@@ -1232,7 +1232,7 @@ def chain_members(item: str) -> list[str]:
 def cli_block(ctx: Ctx, agent: str) -> str | None:
     cmd0 = str(ctx.agent(agent)["cmd"][0])
     try:
-        procs.resolve_command(procs.project_argv([cmd0], ctx.root))
+        procs.resolve_launch(procs.project_argv([cmd0], ctx.root))
     except FileNotFoundError:
         return f"未安装命令 {cmd0}"
     except procs.UnresolvedShim:
@@ -1741,9 +1741,12 @@ async def _execute_async(run: _RunExecution, jobs: dict[str, tuple[int, procs.Jo
     proc = None
     try:
         try:
-            cmd = procs.resolve_command(procs.project_argv(run.cmd, run.ctx.root))
+            cmd, extra = procs.resolve_launch(procs.project_argv(run.cmd, run.ctx.root))
+            kw = dict(run.kw)
+            if extra:
+                kw["env"] = procs.launch_env(extra, kw.get("env"))
             proc = await asyncio.create_subprocess_exec(
-                *cmd, **run.kw, **procs.spawn_options(job))
+                *cmd, **kw, **procs.spawn_options(job))
             procs.attach_job(job, proc.pid)
         except OSError as exc:
             if proc is not None and proc.returncode is None:
@@ -2365,7 +2368,8 @@ def _cached(key, ttl: float, fresh: bool, compute):
 def _probe(args: list[str], timeout: float = 8.0) -> tuple[int | None, str]:
     kw = {"creationflags": CREATE_NO_WINDOW} if os.name == "nt" else {}
     try:
-        p = subprocess.run(procs.resolve_command(args), capture_output=True, stdin=subprocess.DEVNULL,
+        command, extra = procs.resolve_launch(args)
+        p = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, env=procs.launch_env(extra),
                            timeout=timeout, encoding="utf-8", errors="replace", shell=False, **kw)
     except (OSError, subprocess.TimeoutExpired):
         return None, ""
@@ -2486,9 +2490,11 @@ def open_login_terminal(kind: str) -> dict:
     words = [kind, *spec["login"]]
     line = " ".join(words)
     try:
-        argv = procs.resolve_command(words)
+        argv, extra = procs.resolve_launch(words)
+        env = procs.launch_env(extra)
         if os.name == "nt":
-            terminal = shutil.which("wt.exe")
+            # Windows Terminal 的新标签页不继承这里的环境变量；垫片要求额外变量时直接开新控制台
+            terminal = None if extra else shutil.which("wt.exe")
             if terminal:
                 try:
                     subprocess.Popen([terminal, "new-tab", *argv], stdout=subprocess.DEVNULL,
@@ -2496,7 +2502,7 @@ def open_login_terminal(kind: str) -> dict:
                 except OSError:
                     terminal = None
             if not terminal:
-                subprocess.Popen(argv, creationflags=subprocess.CREATE_NEW_CONSOLE, shell=False)
+                subprocess.Popen(argv, creationflags=subprocess.CREATE_NEW_CONSOLE, env=env, shell=False)
         elif sys.platform == "darwin":
             import shlex
 

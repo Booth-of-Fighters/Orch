@@ -96,6 +96,39 @@ SET "NPM_CLI_JS=%~dp0\node_modules\npm\bin\npm-cli.js"
             self.assertEqual(self.procs.resolve_command(["tool", "--version"]),
                              [str(node), str(script.resolve()), "--version"])
 
+    def test_npm_shim_to_native_exe(self):
+        """新版 Claude Code 的 npm 垫片直接起包里的 claude.exe。"""
+        shim = self.tmp / "claude.cmd"
+        shim.write_text('@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\n'
+                        'SETLOCAL\r\nCALL :find_dp0\r\n'
+                        '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n', encoding="utf-8")
+        exe = self.tmp / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+        with mock.patch.object(self.procs.shutil, "which", return_value=str(shim)):
+            self.assertEqual(self.procs.resolve_command(["claude", "-p"]), [str(exe), "-p"])
+
+    def test_exe_shim_with_env(self):
+        """dsh 的垫片：设 ELECTRON_RUN_AS_NODE=1，再用 DeepSeek Harness.exe 跑包里的 cli.js。"""
+        root = self.tmp / "DeepSeek Harness"
+        bindir = root / "resources" / "runtime" / "cli" / "bin"
+        bindir.mkdir(parents=True)
+        exe = root / "DeepSeek Harness.exe"
+        exe.write_bytes(b"MZ")
+        shim = bindir / "dsh.cmd"
+        shim.write_text('@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n'
+                        '"%~dp0..\\..\\..\\..\\DeepSeek Harness.exe" --expose-internals '
+                        '"%~dp0..\\..\\..\\app.asar\\dsh\\lib\\cli.js" %*\r\nexit /b %errorlevel%\r\n', encoding="utf-8")
+        with mock.patch.object(self.procs.shutil, "which", return_value=str(shim)):
+            argv, env = self.procs.resolve_launch(["dsh", "--profile", "headless"])
+            with self.assertRaises(self.procs.UnresolvedShim):
+                self.procs.resolve_command(["dsh"])
+        self.assertEqual(Path(argv[0]), exe)
+        self.assertEqual(argv[1], "--expose-internals")
+        self.assertTrue(argv[2].endswith(os.path.join("app.asar", "dsh", "lib", "cli.js")))
+        self.assertEqual(argv[3:], ["--profile", "headless"])
+        self.assertEqual(env, {"ELECTRON_RUN_AS_NODE": "1"})
+
     def test_job_api_exists(self):
         job = self.procs.Job(kill_on_close=True)
         for name in ("add", "terminate", "close"):

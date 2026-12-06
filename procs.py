@@ -19,8 +19,82 @@ _NPM_ENTRY = re.compile(r'"NPM_CLI_JS=%~dp0[\\/]+([^"\r\n]+?npm-cli\.js)"', re.I
 _CREATE_SUSPENDED = 0x00000004
 
 
+_DP0 = re.compile(r"%~?dp0%?[\\/]*", re.I)
+_SET_ENV = re.compile(r'^\s*set\s+"([A-Za-z_][A-Za-z0-9_]*)=([^"%]*)"\s*$', re.I)
+_SHIM_VARS = {"dp0", "_prog", "pathext", "npm_prefix_js", "npm_cli_js", "node_exe", "npm_prefix_npm_cli_js"}
+_EXE_LINE = re.compile(r'"((?:%dp0%|%~dp0)[^"]*?\.exe)"((?:\s+(?:"[^"]*"|[^\s"%&|]+))*)\s+%\*', re.I)
+_TOKEN = re.compile(r'"([^"]*)"|(\S+)')
+
+
+def _expand_dp0(text: str, folder: Path) -> str:
+    return _DP0.sub(lambda _m: str(folder) + os.sep, text)
+
+
+def _direct_exe_launch(source: str, path: Path) -> tuple[list[str], dict[str, str]] | None:
+    """垫片最后直接起一个 .exe（例如 npm 装的 claude.exe、DeepSeek Harness.exe 当 node 用）。
+
+    返回 (参数数组, 垫片里 set 的环境变量)；不是这种垫片返回 None。
+    """
+    match = _EXE_LINE.search(source)
+    if not match:
+        return None
+    exe = Path(os.path.normpath(_expand_dp0(match[1], path.parent)))
+    if not exe.is_file():
+        raise UnresolvedShim(path)
+    extra = [_expand_dp0(t[1] if t[1] is not None else t[2], path.parent)
+             for t in _TOKEN.finditer(match[2] or "")]
+    env = {}
+    for line in source.splitlines():
+        hit = _SET_ENV.match(line)
+        if hit and hit[1].lower() not in _SHIM_VARS:
+            env[hit[1]] = hit[2]
+    return [str(exe), *[os.path.normpath(a) if ("\\" in a or "/" in a) else a for a in extra]], env
+
+
+def resolve_launch(argv: list[str]) -> tuple[list[str], dict[str, str]]:
+    """resolve_command 的完整版：同时返回垫片要求的额外环境变量（通常为空）。"""
+    name, *args = argv
+    found = shutil.which(name)
+    if not found and os.name == "nt":
+        for directory in os.get_exec_path():
+            candidate = Path(directory) / (name if name.lower().endswith(".ps1") else name + ".ps1")
+            if os.path.isfile(candidate):
+                found = str(candidate)
+                break
+    if not found:
+        raise FileNotFoundError(f"找不到命令 {name}")
+    path = Path(found).absolute()
+    if path.suffix.lower() in (".cmd", ".bat"):
+        try:
+            source = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as exc:
+            raise UnresolvedShim(path) from exc
+        direct = _direct_exe_launch(source, path)
+        if direct is not None:
+            return [*direct[0], *args], direct[1]
+    return _resolve_node_shim(argv), {}
+
+
 def resolve_command(argv: list[str]) -> list[str]:
-    """Resolve a command to an executable and translate recognized Node.js shims."""
+    """Resolve a command to an executable and translate recognized shims.
+
+    垫片还要求额外环境变量时（例如 dsh 要 ELECTRON_RUN_AS_NODE=1）抛 UnresolvedShim：
+    只拿参数数组去起会启动错的程序，这种情况调用方要改用 resolve_launch。
+    """
+    command, env = resolve_launch(argv)
+    if env:
+        raise UnresolvedShim(command[0])
+    return command
+
+
+def launch_env(extra: dict[str, str], env: dict | None = None) -> dict | None:
+    """把垫片要求的环境变量合进 env；没有额外变量时原样返回 env。"""
+    if not extra:
+        return env
+    return {**(os.environ if env is None else env), **extra}
+
+
+def _resolve_node_shim(argv: list[str]) -> list[str]:
     name, *args = argv
     found = shutil.which(name)
     if not found and os.name == "nt":
@@ -242,7 +316,8 @@ def attach_job(job: Job, pid: int) -> None:
 
 def spawn(argv, *, cwd, env=None, stdin=None, stdout=None, stderr=None,
           job: Job | None = None) -> subprocess.Popen:
-    proc = subprocess.Popen(resolve_command(project_argv(argv, cwd)), cwd=cwd, env=env, stdin=stdin,
+    command, extra = resolve_launch(project_argv(argv, cwd))
+    proc = subprocess.Popen(command, cwd=cwd, env=launch_env(extra, env), stdin=stdin,
                             stdout=stdout, stderr=stderr, shell=False, **spawn_options(job))
     if job is not None:
         try:
