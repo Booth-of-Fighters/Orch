@@ -82,20 +82,16 @@ class RoutingTest(unittest.TestCase):
 class ScoreTest(unittest.TestCase):
     """每条连线是一条五线谱；有任务时音符沿着谱线往任务的方向走。"""
 
-    FLOWS = HTML[HTML.index("function noteFlows(wf) {"):HTML.index("function flowEvents(wf) {")]
-    NOTES = HTML[HTML.index("function addNotes(g, e, path) {"):HTML.index("// 谱线上的音符往哪边走")]
+    FLOWS = HTML[HTML.index("function noteFlows(wf) {"):HTML.index("// ── 交付：一页乐谱飞回去")]
+    NOTES = HTML[HTML.index("function addNotes(g, e, path) {"):HTML.index("// 谱线上什么时候有音符")]
 
-    def test_dispatch_flows_out_and_hand_in_flows_back(self):
-        self.assertIn('set(e.to, "out", e, true);', self.FLOWS)
-        self.assertIn('set(e.from, "back", e, false);', self.FLOWS)
-        self.assertIn("if (!had || (active && !had.active))", self.FLOWS)          # 正在进行的优先于刚结束的
-
-    def test_hand_backs_to_the_user_and_rework_go_through_the_commander(self):
-        self.assertIn('if (e.to === "user") flows.set("user", flows.get("user") || {dir: "back"', self.FLOWS)
-        self.assertIn('else if (e.to && e.to !== wf.commander) flows.set(e.to, flows.get(e.to) || {dir: "out"', self.FLOWS)
-
-    def test_backward_flow_is_drawn_by_reversing_the_staff(self):
-        self.assertIn('if (flow.dir === "back") [e.from, e.to] = [e.to, e.from];', HTML)
+    def test_staves_only_carry_tasks_in_progress(self):
+        # 谱线上只有总指挥派出去、还在进行的任务；交付不走谱线
+        self.assertIn("for (const e of wf.active_edges || []) {", self.FLOWS)
+        self.assertFalse("recent_edges" in self.FLOWS)
+        render = HTML[HTML.index("function renderFlow() {"):HTML.index("function setHover(")]
+        self.assertIn("if (!e.need && flows.has(e.to)) e.flow = flows.get(e.to);", render)
+        self.assertFalse("[e.from, e.to] = [e.to, e.from]" in HTML)       # 不再有倒着走的谱线
 
     def test_staff_is_five_evenly_spaced_lines(self):
         # 同一条路径叠五层：线、底、线、底、线。宽度是 4d+t、4d−t、2d+t、2d−t、t，五根线才等距、等粗。
@@ -111,10 +107,9 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("if (len > 0 && e.flow) addNotes(g, e, path);", HTML)
 
     def test_notes_keep_the_same_density_and_speed_on_any_staff(self):
-        self.assertIn("const count = Math.max(1, Math.round(span / (live ? 46 : 84)));", self.NOTES)
+        self.assertIn("const count = Math.max(1, Math.round(span / 46));", self.NOTES)
         self.assertIn("const gap = span / count;", self.NOTES)
-        self.assertIn("const beat = Math.max(1, Math.round(gap / (live ? 60 : 30) * 1000));", self.NOTES)   # 刚演完的：少一半、慢一半
-        self.assertIn("const dim = live ? 1 : 0.6;", self.NOTES)                                             # 也淡一些
+        self.assertIn("const beat = Math.max(1, Math.round(gap / 60 * 1000));", self.NOTES)
 
     RECIPES = HTML[HTML.index("const NOTE_RECIPES = {"):HTML.index("function noteShape(id, r, down) {")]
     KINDS = re.findall(r"^  (\w+): +\{heads:", RECIPES, re.M)
@@ -163,7 +158,7 @@ class ScoreTest(unittest.TestCase):
         self.assertGreaterEqual(stop, 8.2 + 3.4)
         self.assertIn("const reach = e.len - NOTE_STOP;", self.NOTES)
         self.assertIn('along.setAttribute("href", "#" + track.id);', self.NOTES)      # 音符引用截短的那条路，不是整条谱线
-        self.assertIn('fade.setAttribute("values", "0;" + dim + ";" + dim + ";0");', self.NOTES)
+        self.assertIn('fade.setAttribute("values", "0;1;1;0");', self.NOTES)
         self.assertIn('fade.setAttribute("keyTimes", "0;" + fadeIn + ";" + fadeOut + ";1");', self.NOTES)
 
     def test_notes_carry_no_trail(self):
@@ -248,6 +243,56 @@ class StepsTest(unittest.TestCase):
         self.assertIn('li.setAttribute("aria-current", "step")', HTML)
         self.assertIn('.flow-steps li.is-done::after{content:"✓"', HTML)
         self.assertIn("li.title = mine ? FLOW_STEP_TIP[mine] : \"\";", HTML)
+
+
+
+class DeliveryTest(unittest.TestCase):
+    """交付不占谱线：一页乐谱从交付的人直接飞到接收的人那里。"""
+
+    FLIGHT = HTML[HTML.index("// ── 交付：一页乐谱飞回去"):HTML.index("function flowEvents(wf) {")]
+
+    def test_sheet_flies_from_the_member_to_whoever_receives_it(self):
+        # 接收的人就是事件里的 to：总指挥、「你」（呈交裁定、审查通过）或执行的人（返工）
+        self.assertIn("const a = flowPos.get(e.from), b = flowPos.get(e.to);", self.FLIGHT)
+        self.assertIn("flowPos = pos;", HTML)
+
+    def test_arc_stays_inside_the_diagram(self):
+        self.assertIn("cy = Math.max(flowView.top + 4, Math.min(a.y, b.y) - rise);", self.FLIGHT)
+
+    def test_each_delivery_flies_once(self):
+        # 「刚交付」的状态保留 8 秒、页面 1.5 秒刷新一次：同一次交付只起飞一次
+        self.assertIn('return (e.id || "back") + "@" + (e.run_id || e.from) + "@" + (e.ended || "");', self.FLIGHT)
+        self.assertIn("if (!flightSeen.has(key)) flightSeen.set(key, now);", self.FLIGHT)
+        self.assertIn("if (flying.has(key) || (!reduced && elapsed >= FLIGHT_MS)) continue;", self.FLIGHT)
+
+    def test_flight_survives_a_redraw(self):
+        # 图重画会把乐谱那一层清掉：补回来时从已经飞过的时间接着飞，不从头再来
+        self.assertIn('const begin = (flowEl.getCurrentTime() - elapsed / 1000).toFixed(3) + "s"', self.FLIGHT)
+        render = HTML[HTML.index("function renderFlow() {"):HTML.index("function setHover(")]
+        self.assertEqual(render.count("paintFlights(wf);"), 1)
+        self.assertTrue(render.rstrip().endswith("paintFlights(wf);\n}"))            # 重画和不重画两条路都会走到
+
+    def test_sheet_flies_above_staves_and_nodes(self):
+        self.assertIn("flowEl.appendChild(layer);", self.FLIGHT)
+        self.assertIn(".flight{color:var(--c);pointer-events:none;", HTML)             # 飞过节点时不挡点击
+
+    def test_receiver_lights_up_on_arrival(self):
+        self.assertIn("setTimeout(() => pulseNode(e.to), Math.max(0, FLIGHT_MS * 0.86 - elapsed));", self.FLIGHT)
+        self.assertIn(".node.got rect{animation:nodeGot .8s ease-out}", HTML)
+
+    def test_reduced_motion_parks_the_sheet_near_the_receiver(self):
+        self.assertIn("const pt = arc.at(0.8);", self.FLIGHT)
+        self.assertIn('layer.querySelectorAll(".flight").forEach(g => { if (!keys.has(g.dataset.flight)) g.remove(); });', self.FLIGHT)
+
+    def test_stats_mode_has_no_flights(self):
+        self.assertIn("const recent = statsMode ? [] : (wf.recent_edges || []);", self.FLIGHT)
+
+    def test_failed_delivery_is_marked(self):
+        self.assertIn('"flight" + (e.id === "failed" ? " bad" : "")', self.FLIGHT)
+        self.assertIn(".flight.bad{color:var(--bad)}", HTML)
+
+    def test_saver_mode_drops_the_glow(self):
+        self.assertIn(':root[data-vram="saver"] .flight{filter:none}', HTML)
 
 
 if __name__ == "__main__":

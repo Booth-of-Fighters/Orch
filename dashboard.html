@@ -158,10 +158,21 @@ button[hidden]{display:none}
 .note-shape ellipse,.note-shape polygon,.note-shape circle{fill:currentColor}                             /* 形状定义在 defs 里，<use> 引用时选择器只认 defs 里的原件，颜色靠 currentColor 传进去 */
 .note-shape path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round}
 .note-shape ellipse.hollow{fill:none;stroke:currentColor;stroke-width:1.5}             /* 二分音符、全音符：空心 */
-.edge.recent .note{filter:none}                               /* 刚演完的：少一些、慢一些、淡一些（淡在脚本里算），不加辉光 */
 [data-theme="lumen"] .note{color:color-mix(in srgb,var(--c) 68%,#2A2450)}   /* 浅底上把音符压深一点 */
 [data-theme="lumen"] .note{filter:none}
 :root[data-vram="saver"] .note{filter:none}                                            /* 省显存：音符照走，不加辉光 */
+/* 交付：一页乐谱从交付的人飞到接收的人那里。纸是浅色的，边和纸上的音符用交付人的颜色。 */
+.flight{color:var(--c);pointer-events:none;filter:drop-shadow(0 0 6px var(--c))}
+.flight.bad{color:var(--bad)}                                                          /* 失败的回执 */
+.sheet-shape .paper{fill:#F6F3FC;stroke:currentColor;stroke-width:1.3;stroke-linejoin:round}
+.sheet-shape .fold,.sheet-shape .stem{fill:none;stroke:currentColor;stroke-width:1;stroke-linecap:round}
+.sheet-shape .rule{fill:none;stroke:#9A95B5;stroke-width:.6}
+.sheet-shape ellipse,.sheet-shape polygon{fill:currentColor}
+[data-theme="lumen"] .flight{color:color-mix(in srgb,var(--c) 68%,#2A2450);filter:drop-shadow(0 2px 4px rgba(42,36,80,.28))}
+[data-theme="lumen"] .flight.bad{color:var(--bad)}
+:root[data-vram="saver"] .flight{filter:none}
+.node.got rect{animation:nodeGot .8s ease-out}                                         /* 乐谱落到时，接收的人亮一下 */
+@keyframes nodeGot{0%{stroke:var(--c);stroke-width:4.5}100%{stroke-width:1}}
 .buoy{cursor:pointer}
 .buoy rect{fill:var(--card);stroke:color-mix(in srgb,var(--c) 55%,var(--line-2));stroke-width:1}
 .buoy:hover rect{stroke:var(--c)}
@@ -4048,8 +4059,8 @@ function statsEdges() {
     });
 }
 function edgeKey(e) {
-  if (e.need) return "need@" + (e.flow ? e.flow.dir : "idle");
-  if (e.baseline) return "staff@" + (e.flow && e.flow.dir === "back" ? e.from : e.to) + "@" + (e.flow ? e.flow.dir : "idle");
+  if (e.need) return "need@need";
+  if (e.baseline) return "staff@" + e.to + "@" + (e.flow ? "on" : "idle");
   if (e.stats) return "stats@" + e.to + "@" + (e.label || "");
   if (e.baseline) return "base@" + e.to;
   return (e.id || "edge") + "@" + (e.run_id || "");
@@ -4123,14 +4134,13 @@ const NOTE_DEFS = Object.entries(NOTE_RECIPES).map(([id, r]) => noteShape(id, r,
 // 每个成员的旋律从这一串里按自己的起点往下取。相邻的尽量不重样，长的短的、单个的连着的穿插开。
 const NOTE_KINDS = ["e", "q", "b", "h", "s", "dq", "t", "q", "fe", "bs", "e", "w", "sq", "bf", "de", "q", "b", "s", "h", "t"];
 const NOTE_LIFTS = [-2.6, 1.3, -1.3, 2.6, 1.3, -2.6, -1.3];      // 高低错开，落在线上或线间（半个线距 1.3 一级）
-// 在一条有任务的五线谱上放音符。大约隔 46（刚演完的隔 84）放一个，每秒走 60（刚演完的 30），所以谱线长短不同、音符的疏密和快慢是一样的。
+// 在一条有任务的五线谱上放音符。大约隔 46 放一个，每秒走 60，所以谱线长短不同、音符的疏密和快慢是一样的。
 // 用 SVG 自带的动画沿路径走，不用脚本每帧去挪；系统开了「减少动态效果」时音符停在谱线上不动。
 // 不画箭头，也不加尾迹（残影、流光都试过，按真实速度看还是干净的音符好看）。方向靠音符自己在走，
 // 加上终点那头的终止线（一细一粗两道竖线）：音符从起点淡入，只走到终止线前，在那里淡出，不穿过去。
 const NOTE_STOP = 13;                                                       // 音符走到离终点多远为止（终止线的细线在 8.2）
 let flowTrackSeq = 0;
 function addNotes(g, e, path) {
-  const live = e.flow.active;
   const svgEl = (name, cls) => { const el = document.createElementNS(SVGNS, name); if (cls) el.setAttribute("class", cls); return el; };
   const at = len => path.getPointAtLength(Math.max(0, Math.min(e.len, len)));
   const angle = len => { const p = at(len - 1), q = at(len + 1); return Math.atan2(q.y - p.y, q.x - p.x); };
@@ -4154,13 +4164,12 @@ function addNotes(g, e, path) {
   track.setAttribute("d", run);
   g.appendChild(track);
   const span = track.getTotalLength();
-  const count = Math.max(1, Math.round(span / (live ? 46 : 84)));
+  const count = Math.max(1, Math.round(span / 46));
   const gap = span / count;                                                // 相邻两个音符实际隔多远
   // 走一个间隔用的毫秒数取整，一整圈就是它的整数倍：开始时间都是整毫秒，音符之间的间隔不会算出误差
-  const beat = Math.max(1, Math.round(gap / (live ? 60 : 30) * 1000));
+  const beat = Math.max(1, Math.round(gap / 60 * 1000));
   const lap = beat * count;
   const sec = ms => (ms / 1000).toFixed(3) + "s";
-  const dim = live ? 1 : 0.6;                                              // 刚演完的整体淡一些
   // 起点淡入、到终止线前淡出：各占十来个单位
   const fadeIn = Math.min(0.2, 10 / span).toFixed(4), fadeOut = (1 - Math.min(0.2, 12 / span)).toFixed(4);
   let seed = 0;
@@ -4175,7 +4184,6 @@ function addNotes(g, e, path) {
     if (reduced) {
       const pt = track.getPointAtLength((i + 0.5) * gap);
       note.setAttribute("transform", "translate(" + pt.x.toFixed(1) + " " + pt.y.toFixed(1) + ")");
-      note.setAttribute("opacity", dim);
     } else {
       const begin = "-" + sec(beat * i);
       const move = svgEl("animateMotion");
@@ -4188,7 +4196,7 @@ function addNotes(g, e, path) {
       note.appendChild(move);
       const fade = svgEl("animate");
       fade.setAttribute("attributeName", "opacity");
-      fade.setAttribute("values", "0;" + dim + ";" + dim + ";0");
+      fade.setAttribute("values", "0;1;1;0");
       fade.setAttribute("keyTimes", "0;" + fadeIn + ";" + fadeOut + ";1");
       fade.setAttribute("dur", sec(lap));
       fade.setAttribute("begin", begin);
@@ -4198,27 +4206,101 @@ function addNotes(g, e, path) {
     g.appendChild(note);
   }
 }
-// 谱线上的音符往哪边走：每个成员一条五线谱（外加「你 ↔ 总指挥」一条），有任务时音符往任务的方向走。
-//   总指挥派出去的任务：音符从总指挥走向成员；成员交回来：音符从成员走回总指挥。
-//   交回给「你」的（方案呈交裁定、审查通过）：成员 → 总指挥，再 总指挥 → 你。
-//   成员之间的（审查打回返工）：也经总指挥转，审查的人 → 总指挥 → 执行的人。
-// 同一条谱线同时有两个方向时，正在进行的优先于刚结束的。
+// 谱线上什么时候有音符：只有总指挥派出去、还在进行的任务。每个成员一条五线谱，音符从总指挥走向成员。
+// 交付（成员交回来的东西）不走谱线，见下面的「飞回去的乐谱」。
 function noteFlows(wf) {
   const flows = new Map();
-  const set = (key, dir, e, active) => {
-    const had = flows.get(key);
-    if (!had || (active && !had.active)) flows.set(key, {dir, active, color: agentColor(e.to === key ? e.to : e.from === key ? e.from : key)});
-  };
   for (const e of wf.active_edges || []) {
-    if (e.to && e.to !== wf.commander && e.to !== "user") set(e.to, "out", e, true);
-  }
-  for (const e of wf.recent_edges || []) {
-    if (!e.from || e.from === wf.commander || e.from === "user") continue;
-    set(e.from, "back", e, false);
-    if (e.to === "user") flows.set("user", flows.get("user") || {dir: "back", active: false, color: agentColor(e.from)});
-    else if (e.to && e.to !== wf.commander) flows.set(e.to, flows.get(e.to) || {dir: "out", active: false, color: agentColor(e.from)});
+    if (e.to && e.to !== wf.commander && e.to !== "user" && !flows.has(e.to)) flows.set(e.to, {color: agentColor(e.to)});
   }
   return flows;
+}
+// ── 交付：一页乐谱飞回去 ─────────────────────────
+// 成员交回来的东西（回执、方案、验收结论、审查结果、返工）不占谱线：一页乐谱从交付的成员那里起飞，
+// 划一道弧线，直接落到接收的人那里——交给总指挥的落到总指挥，呈交裁定、审查通过的落到「你」，返工的落到执行的人。
+// 这样同一个成员一边在干活、一边交回上一件，两件事都看得见。
+const FLIGHT_MS = 2400;
+const flightSeen = new Map();          // 每次交付第一次看到的时刻：只飞一次，图重画了也接着原来的位置飞
+let flowPos = new Map();
+const SHEET_DEF = '<g id="flow-sheet" class="sheet-shape"><g transform="rotate(-8)">' +
+  '<path class="paper" d="M-12 -15H6L12 -9V15H-12Z"/><path class="fold" d="M6 -15V-9H12"/>' +
+  '<path class="rule" d="M-8 -4H8M-8 -1H8M-8 2H8M-8 5H8M-8 8H8"/>' +
+  '<ellipse cx="-3.5" cy="6.5" rx="2.4" ry="1.8" transform="rotate(-22 -3.5 6.5)"/><ellipse cx="3.5" cy="3.5" rx="2.4" ry="1.8" transform="rotate(-22 3.5 3.5)"/>' +
+  '<path class="stem" d="M-1.3 6V-4.8M5.7 3V-7.8"/><polygon points="-1.9,-5.9 6.3,-8.9 6.3,-6.7 -1.9,-3.7"/></g></g>';
+function flightKey(e) {
+  return (e.id || "back") + "@" + (e.run_id || e.from) + "@" + (e.ended || "");
+}
+// 从交付的人到接收的人，一道往上拱的弧线（二次贝塞尔）。返回路径和「走到 t 时在哪」。
+function flightArc(e) {
+  const a = flowPos.get(e.from), b = flowPos.get(e.to);
+  if (!a || !b || e.from === e.to) return null;
+  const rise = Math.max(30, Math.min(84, Math.hypot(b.x - a.x, b.y - a.y) * 0.3));
+  const cx = (a.x + b.x) / 2, cy = Math.max(flowView.top + 4, Math.min(a.y, b.y) - rise);      // 不飞出图的上沿
+  return {
+    d: "M" + a.x + "," + a.y + " Q" + cx + "," + cy + " " + b.x + "," + b.y,
+    at: t => ({x: (1 - t) * (1 - t) * a.x + 2 * t * (1 - t) * cx + t * t * b.x, y: (1 - t) * (1 - t) * a.y + 2 * t * (1 - t) * cy + t * t * b.y}),
+  };
+}
+function addFlight(layer, e, key, elapsed) {
+  const arc = flightArc(e);
+  if (!arc) return;
+  const svgEl = name => document.createElementNS(SVGNS, name);
+  const g = svgEl("g");
+  g.setAttribute("class", "flight" + (e.id === "failed" ? " bad" : ""));
+  g.dataset.flight = key;
+  g.style.setProperty("--c", agentColor(e.from));
+  const sheet = svgEl("g");
+  const use = svgEl("use");
+  use.setAttribute("href", "#flow-sheet");
+  sheet.appendChild(use);
+  g.appendChild(sheet);
+  if (reduced) {
+    // 不动的时候：乐谱停在快到接收人的地方，「刚交付」的这几秒里一直在
+    const pt = arc.at(0.8);
+    g.setAttribute("transform", "translate(" + pt.x.toFixed(1) + " " + pt.y.toFixed(1) + ")");
+  } else {
+    // 开始时间按「第一次看到它」算，所以中途图重画了，乐谱接着原来的位置飞，不会从头再来
+    const begin = (flowEl.getCurrentTime() - elapsed / 1000).toFixed(3) + "s", dur = (FLIGHT_MS / 1000) + "s";
+    const anim = (name, attrs) => { const el = svgEl(name); for (const k in attrs) el.setAttribute(k, attrs[k]); el.setAttribute("begin", begin); el.setAttribute("dur", dur); el.setAttribute("fill", "freeze"); return el; };
+    g.setAttribute("opacity", "0");
+    g.appendChild(anim("animateMotion", {path: arc.d, calcMode: "spline", keyPoints: "0;1", keyTimes: "0;1", keySplines: "0.45 0 0.25 1"}));      // 起飞慢、中间快、落下慢
+    g.appendChild(anim("animate", {attributeName: "opacity", values: "0;1;1;0", keyTimes: "0;0.12;0.86;1"}));
+    sheet.appendChild(anim("animateTransform", {attributeName: "transform", type: "scale", values: "0.5;1.1;1.1;0.55", keyTimes: "0;0.2;0.8;1"}));
+    setTimeout(() => pulseNode(e.to), Math.max(0, FLIGHT_MS * 0.86 - elapsed));      // 落到的时候，接收的人亮一下
+    setTimeout(() => g.remove(), Math.max(0, FLIGHT_MS - elapsed) + 200);
+  }
+  layer.appendChild(g);
+}
+function pulseNode(key) {
+  const node = nodeRefs.get(key);
+  if (!node) return;
+  node.classList.remove("got");
+  void node.getBoundingClientRect();      // 让动画能重新开始
+  node.classList.add("got");
+  setTimeout(() => node.classList.remove("got"), 900);
+}
+// 每次刷新都调：新出现的交付起飞；图重画过（乐谱那一层没了）就把还在飞的补回来；不再是「刚交付」的收掉。
+function paintFlights(wf) {
+  const now = performance.now();
+  for (const [key, seen] of flightSeen) if (now - seen > 60000) flightSeen.delete(key);
+  let layer = flowEl.querySelector(".flights");
+  const recent = statsMode ? [] : (wf.recent_edges || []);
+  if (!recent.length) { if (layer) layer.remove(); return; }
+  if (!layer) {
+    layer = document.createElementNS(SVGNS, "g");
+    layer.setAttribute("class", "flights");
+    flowEl.appendChild(layer);            // 放在最后：飞在谱线和节点的上面
+  }
+  const keys = new Set(recent.map(flightKey));
+  layer.querySelectorAll(".flight").forEach(g => { if (!keys.has(g.dataset.flight)) g.remove(); });
+  const flying = new Set([...layer.querySelectorAll(".flight")].map(g => g.dataset.flight));
+  for (const e of recent) {
+    const key = flightKey(e);
+    if (!flightSeen.has(key)) flightSeen.set(key, now);
+    const elapsed = now - flightSeen.get(key);
+    if (flying.has(key) || (!reduced && elapsed >= FLIGHT_MS)) continue;
+    addFlight(layer, e, key, elapsed);
+  }
 }
 function flowEvents(wf) {
   return (wf.active_edges || []).map(e => Object.assign({}, e, {active: true}))
@@ -4259,6 +4341,7 @@ function paintNodeStatus() {
 }
 function buildFlow(wf, edges) {
   const pos = layoutNodes(wf.nodes || [], wf.commander, wf.roles);
+  flowPos = pos;
   flowNodeBoxes = [...pos.values()].map(p => ({x:p.x - 120, y:p.y - 30, w:240, h:60}));
   nodeRefs = new Map();
   dotRefs = [];
@@ -4269,13 +4352,13 @@ function buildFlow(wf, edges) {
     e.color = e.flow ? e.flow.color : e.need ? "var(--user)" : agentColor(who);
     e.hlColor = e.color;
   });
-  let svg = "<defs>" + NOTE_DEFS + "</defs>";
+  let svg = "<defs>" + NOTE_DEFS + SHEET_DEF + "</defs>";
   for (const e of edges) {
     const d = pathFor(e, pos);
     if (!d) continue;
     e.d = d;
     e.key = edgeKey(e);
-    const cls = "edge staff" + (e.need ? " need" : "") + (e.flow ? " flowing" + (e.flow.active ? " on" : " recent") : "");
+    const cls = "edge staff" + (e.need ? " need" : "") + (e.flow ? " flowing on" : "");
     svg += '<g class="' + cls + '" data-key="' + esc(e.key) + '" data-from="' + esc(e.from) + '" data-to="' + esc(e.to) + '" style="--c:' + e.color + '">' +
       '<path class="staff-l s1" d="' + d + '"/><path class="staff-g g1" d="' + d + '"/>' +
       '<path class="staff-l s2" d="' + d + '"/><path class="staff-g g2" d="' + d + '"/>' +
@@ -4507,16 +4590,13 @@ function renderFlow() {
   }
   const flows = statsMode ? new Map() : noteFlows(wf);
   for (const e of edges) {
-    const flow = flows.get(e.need ? "user" : e.to);
-    if (!flow) continue;
-    e.flow = flow;
-    if (flow.dir === "back") [e.from, e.to] = [e.to, e.from];      // 倒着画，音符就往回走
+    if (!e.need && flows.has(e.to)) e.flow = flows.get(e.to);
   }
   if (statsMode) flowStats = statsByNode(wf);      // 统计模式：次数写在各自的节点里，谱线上没有音符
   const sig = (wf.nodes || []).map(n => n.key + ":" + n.color + ":" + n.label).join("|") + "#" +
     edges.map(e => edgeKey(e)).join("|") + "#" +
     (statsMode ? "stats:" + [...flowStats].map(([k, v]) => k + "=" + v).join(";")
-               : "live:" + [...flows].map(([k, f]) => k + f.dir + (f.active ? 1 : 0) + f.color).join(";"));
+               : "live:" + [...flows].map(([k, f]) => k + f.color).join(";"));
   if (sig !== flowSig) {
     buildFlow(wf, edges);
     flowSig = sig;
@@ -4536,6 +4616,7 @@ function renderFlow() {
     paintNodeStatus();
     paintHighlight();
   }
+  paintFlights(wf);
 }
 function setHover(key) {
   hoverKey = key;
