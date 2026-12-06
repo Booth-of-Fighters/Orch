@@ -153,7 +153,7 @@ class ScoreTest(unittest.TestCase):
     def test_notes_move_without_script_and_stand_still_under_reduced_motion(self):
         self.assertIn('svgEl("animateMotion")', self.NOTES)
         self.assertIn("if (reduced) {", self.NOTES)
-        self.assertIn("const where = (i + 0.5) * gap - behind;", self.NOTES)
+        self.assertIn("const pt = track.getPointAtLength((i + 0.5) * gap);", self.NOTES)
         build = HTML[HTML.index("function buildFlow(wf, edges) {"):HTML.index("function addBuoy(")]
         self.assertFalse("dotRefs.push" in build)
 
@@ -163,36 +163,25 @@ class ScoreTest(unittest.TestCase):
         self.assertGreaterEqual(stop, 8.2 + 3.4)
         self.assertIn("const reach = e.len - NOTE_STOP;", self.NOTES)
         self.assertIn('along.setAttribute("href", "#" + track.id);', self.NOTES)      # 音符引用截短的那条路，不是整条谱线
-        self.assertIn('fade.setAttribute("values", "0;" + alpha + ";" + alpha + ";0");', self.NOTES)
+        self.assertIn('fade.setAttribute("values", "0;" + dim + ";" + dim + ";0");', self.NOTES)
         self.assertIn('fade.setAttribute("keyTimes", "0;" + fadeIn + ";" + fadeOut + ";1");', self.NOTES)
 
-    def test_afterimages_follow_each_note_and_fade(self):
-        ghosts = [list(map(float, g)) for g in re.findall(r"\[(\d+), ([\d.]+)\]", re.search(r"const NOTE_GHOSTS = (.+?);", HTML).group(1))]
-        self.assertEqual(len(ghosts), 3)
-        for (far1, alpha1), (far2, alpha2) in zip(ghosts, ghosts[1:]):
-            self.assertLess(far1, far2)              # 越靠后
-            self.assertGreater(alpha1, alpha2)       # 越淡
-        self.assertLess(ghosts[-1][0], 46 / 2)       # 残影不会追上后面那个音符
-        # 残影和音符是同一个形状、同一条路，只是晚出发
-        self.assertIn('put("note-ghost", kind, lift, i, NOTE_GHOSTS[k][0], +(NOTE_GHOSTS[k][1] * dim).toFixed(3));', self.NOTES)
-        self.assertIn("const begin = sec(Math.round(behind / gap * beat) - beat * i - lap);", self.NOTES)
+    def test_notes_carry_no_trail(self):
+        # 残影和流光都试过，按真实速度看还是干净的音符好看：谱线上只有音符
+        for gone in ("NOTE_GHOSTS", "note-ghost", "NOTE_TAILS", "note-tail", "stroke-dashoffset"):
+            self.assertFalse(gone in HTML, gone)
 
     def test_there_are_no_arrowheads(self):
         build = HTML[HTML.index("function buildFlow(wf, edges) {"):HTML.index("function addBuoy(")]
         self.assertFalse("<marker" in build)
         self.assertFalse("marker-end" in HTML)
 
-    def test_there_is_no_light_streak(self):
-        # 流光试过，太晃，去掉了：谱线上只有音符和残影
-        for gone in ("NOTE_TAILS", "note-tail", "stroke-dashoffset"):
-            self.assertFalse(gone in self.NOTES, gone)
-        self.assertFalse(".note-tail" in HTML)
-
-    def test_notes_and_afterimages_share_one_beat(self):
-        # 一圈 = beat × count，开始时间都是整毫秒：残影和音符的间隔不会算出误差
+    def test_notes_share_one_beat(self):
+        # 一圈 = beat × count，开始时间都是整毫秒：音符之间的间隔不会算出误差
         self.assertIn("const lap = beat * count;", self.NOTES)
         self.assertEqual(self.NOTES.count('setAttribute("dur", sec(lap));'), 2)          # 走和淡入淡出同一个周期
         self.assertIn('const sec = ms => (ms / 1000).toFixed(3) + "s";', self.NOTES)
+        self.assertIn('const begin = "-" + sec(beat * i);', self.NOTES)
 
     def test_destination_end_has_a_final_barline(self):
         self.assertIn('if (e.len > 24) { bar(e.len - 8.2, "barline"); bar(e.len - 3.4, "barline thick"); }', self.NOTES)
@@ -201,11 +190,10 @@ class ScoreTest(unittest.TestCase):
 
     def test_light_theme_has_light_paper_and_darker_notes(self):
         self.assertIn('[data-theme="lumen"] .staff-g{stroke:#F3F1FB}', HTML)
-        self.assertIn('[data-theme="lumen"] .note,[data-theme="lumen"] .note-ghost{color:color-mix(in srgb,var(--c) 68%,#2A2450)}', HTML)
+        self.assertIn('[data-theme="lumen"] .note{color:color-mix(in srgb,var(--c) 68%,#2A2450)}', HTML)
 
     def test_saver_mode_drops_the_glow(self):
         self.assertIn(':root[data-vram="saver"] .note{filter:none}', HTML)
-        self.assertIn(':root[data-vram="saver"] .note-ghost{display:none}', HTML)      # 省显存时也不画残影
 
     def test_stats_mode_shows_counts_not_live_status(self):
         self.assertEqual(HTML.count("flowLive = statsMode ? new Map() : liveByNode(wf, flowEvents(wf));"), 2)
