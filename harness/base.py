@@ -88,6 +88,14 @@ def clip(content) -> str:
     return text if len(text) <= 6000 else text[:6000] + f"\n…（后面还有 {len(text) - 6000} 个字符）"
 
 
+def merge_queued(texts) -> str:
+    """把忙碌期间陆续排进来的几条消息合成一条；只有一条时原样返回。"""
+    if len(texts) == 1:
+        return texts[0]
+    items = "\n\n".join(f"{i}. {text}" for i, text in enumerate(texts, 1))
+    return f"（你忙的时候我陆续补充了 {len(texts)} 条，按时间先后，请一起考虑）\n\n{items}"
+
+
 def error_text(error) -> str:
     return str(error.get("message") or error) if isinstance(error, dict) else str(error or "")
 
@@ -288,9 +296,9 @@ class Session:
             if mode == "interrupt":
                 if (self._busy or self._pending) and not self.interrupt():
                     return False
-                self._queue.appendleft(text)
+                self._queue.appendleft((text, True))
             else:
-                self._queue.append(text)
+                self._queue.append((text, False))
             if mode == "queue":
                 self._emit({"type": "queued", "text": text})
             return True
@@ -311,8 +319,19 @@ class Session:
 
     def _drain(self):
         while self._ready and not (self._busy or self._pending or self._stopping) and self._queue:
-            if not self._send(self._queue.popleft()):
+            if not self._send(self._next_queued()):
                 self._emit({"type": "error", "text": "排队消息发送失败"})
+
+    def _next_queued(self):
+        """取出下一轮要发的内容。「打断并发送」的那条单独发；
+        普通排队的几条合成一条，免得每条补充都单独占一轮、送到时已经过时。"""
+        text, urgent = self._queue.popleft()
+        if urgent:
+            return text
+        texts = [text]
+        while self._queue and not self._queue[0][1]:
+            texts.append(self._queue.popleft()[0])
+        return merge_queued(texts)
 
     def _send_prompt(self, text):
         raise NotImplementedError

@@ -40,6 +40,28 @@ class TestClaudeStreaming(HarnessCase, unittest.TestCase):
         reopened.start(resume=True)
         self.assertEqual(self.process(2).argv[-2:], ["--resume", "claude1"])
 
+    def test_queued_messages_are_merged_into_one_turn(self):
+        s, f = self.make()
+        self.event(s, "ready")
+        s.send("one")
+        f.wait_for(lambda frame: frame.get("type") == "user")
+        self.assertTrue(s.send("first extra", mode="queue"))
+        self.assertTrue(s.send("second extra", mode="queue"))
+        f.say({"type": "result", "subtype": "success"})
+        f.wait_for(lambda frame: "second extra" in str((frame.get("message") or {}).get("content")))
+        sent = [frame["message"]["content"] for frame in f.received if frame["type"] == "user"]
+        self.assertEqual(len(sent), 2)
+        self.assertIn("1. first extra", sent[1])
+        self.assertIn("2. second extra", sent[1])
+        s.stop()
+
+    def test_merge_queued_keeps_single_message_unchanged(self):
+        from harness.base import merge_queued
+        self.assertEqual(merge_queued(["只有一条"]), "只有一条")
+        merged = merge_queued(["a", "b", "c"])
+        self.assertIn("3 条", merged)
+        self.assertTrue(merged.endswith("1. a\n\n2. b\n\n3. c"))
+
     def test_permissions_three_scopes_and_question_requires_answers(self):
         s, f = self.make()
         self.event(s, "ready")
