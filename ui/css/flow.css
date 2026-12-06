@@ -46,7 +46,7 @@
   padding:var(--space-2) var(--space-4);border-top:1px solid var(--glass-line);
 }
 .flow-recent{display:flex;flex-direction:column;min-width:0;min-height:0}
-.flow-recent h3{flex:none;margin:0;font-size:14px;font-weight:500}
+.flow-recent h3{flex:none;margin:0;font-size:16px;font-weight:500}
 .flow-recent .ev{padding-inline:0}
 .flow-restore{display:flex;align-self:center;flex-direction:column;gap:var(--space-2)}
 .flow-restore button{min-height:28px;border-color:var(--line-interactive)}

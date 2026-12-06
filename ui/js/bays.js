@@ -214,7 +214,7 @@ function updateBayInstall(bay, projectChanged) {
   bay.actions.hidden = true;
   bay.el.removeAttribute("data-install-ready");
   bay.trigger.disabled = false;
-  bay.trigger.setAttribute("aria-label", bay.name + "，查看角色任务");
+  bay.trigger.setAttribute("aria-label", bay.name + (activeCharacterRun(bay) ? "，查看正在执行的任务" : "，打开对话"));
   if (previous && agent?.ok && !projectChanged) {
     starfield.shatter(bay);
     bay.el.classList.add("is-arriving");
@@ -244,6 +244,11 @@ function characterLane(bay) {
   const aliases = CHARACTERS[bay.key].agents;
   const keys = (state.workflow?.nodes || []).map(node => node.key);
   return [bay.view.agent, ...aliases].find(key => aliases.includes(key) && keys.includes(key));
+}
+
+function activeCharacterRun(bay) {
+  const aliases = CHARACTERS[bay.key].agents;
+  return state.runs.find(run => run.status === "running" && aliases.includes(run.agent));
 }
 
 function clearCharacterHighlight() {
@@ -383,7 +388,7 @@ function bindCharacters() {
       speak(bay);
       const key = characterLane(bay);
       const aliases = CHARACTERS[bay.key].agents;
-      const active = state.runs.find(run => run.status === "running" && aliases.includes(run.agent));
+      const active = activeCharacterRun(bay);
       if (!active && state.projectId) {
         closeCharacterDeck(false);
         window.orchHarness.focusMember(key || aliases[0]);

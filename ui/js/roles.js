@@ -164,7 +164,8 @@ async function loadModelSettings() {
     retry.hidden = !failed;
   } catch (error) {
     if (modelSettings !== settings) return;
-    modelSettingsFeedback(error.message + "。请重试。", true);
+    const message = String(error?.message || "无法读取默认模型").trim().replace(/[。.!！?？]+$/, "");
+    modelSettingsFeedback(message.includes("请重试") ? `${message}。` : `${message}，请点「重试」。`, true);
     retry.hidden = false;
   } finally {
     if (modelSettings === settings) rows.removeAttribute("aria-busy");

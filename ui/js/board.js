@@ -257,7 +257,7 @@ function stepWidth(s) {
   return Math.round(Math.min(190, Math.max(92, 54 + 21 * Math.log2(1 + sec / 20))));
 }
 function eventsTabVisible() {
-  return boardView === "events" && !$("tasks-pane").inert;
+  return !$("events-panel").hidden && !$("tasks-pane").inert;
 }
 function paintEventBadge() {
   if (eventsTabVisible()) unreadEvents = "";
@@ -265,7 +265,7 @@ function paintEventBadge() {
   if (unreadEvents) eventsTab.setAttribute("aria-label", unreadEvents === "bad" ? "事件流，有新异常" : "事件流，有新结束记录");
   else eventsTab.removeAttribute("aria-label");
 }
-function syncSideEvents() {
+function syncSideEvents(animate = false) {
   const available = splitStage.dataset.panes === "tasks" && splitStage.clientWidth >= 1080;
   const side = available && sideEvents && boardView !== "events";
   if (!available && document.activeElement === sideEventsToggle) $("accounts-open").focus();
@@ -275,6 +275,7 @@ function syncSideEvents() {
   $("events-panel").hidden = !(side || boardView === "events");
   $("events-panel-title").hidden = !side;
   paintEventBadge();
+  if (!$("tasks-pane").inert) moveSegment($("view-seg"), animate);
 }
 function applyBoardView(animate = false) {
   $("lanes").hidden = boardView !== "agents";
@@ -286,8 +287,7 @@ function applyBoardView(animate = false) {
   });
   $("view-hint").textContent = boardView === "tasks" ? "一行一个任务，从派出到收货" : "";
   if (boardView === "tasks") renderThreads();
-  syncSideEvents();
-  moveSegment($("view-seg"), animate);
+  syncSideEvents(animate);
 }
 function renderThreads() {
   const box = $("threads");

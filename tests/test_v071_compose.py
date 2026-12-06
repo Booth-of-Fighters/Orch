@@ -90,6 +90,33 @@ class TestCompose(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(text, source)
 
+    def test_model_search_highlights_first_match_and_enter_uses_highlight(self):
+        source = (UI / "js" / "harness.js").read_text(encoding="utf-8")
+        options = source.split("function renderModelOptions(", 1)[1].split("async function toggleModelPicker(", 1)[0]
+        keyboard = source.split('event.key === "Enter"', 1)[1].split("requestModel(picker, choice.id);", 1)[0]
+        self.assertIn("highlightModel(picker, typed && picker.options.length ? 0 : -1);", options)
+        self.assertIn("const choice = picker.options[picker.index] || picker.options[0];", keyboard)
+        self.assertNotIn(".find(", keyboard)
+
+    def test_model_check_uses_selected_when_current_is_missing(self):
+        source = (UI / "js" / "harness.js").read_text(encoding="utf-8")
+        options = source.split("function renderModelOptions(", 1)[1].split("async function toggleModelPicker(", 1)[0]
+        self.assertIn("const activeModel = info.current ?? info.selected;", options)
+        self.assertIn("const currentModel = activeModel !== null && id === activeModel;", options)
+        self.assertIn('option.setAttribute("aria-selected", String(currentModel));', options)
+        self.assertIn('currentModel ? "✓" : ""', options)
+
+    def test_model_switch_confirms_only_when_busy_and_effective_model_changes(self):
+        source = (UI / "js" / "harness.js").read_text(encoding="utf-8")
+        request = source.split("function requestModel(", 1)[1].split("async function setModel(", 1)[0]
+        self.assertIn("const nextModel = model ?? info.default;", request)
+        self.assertIn("const activeModel = s.model ?? info.current ?? info.selected;", request)
+        self.assertRegex(request, r"if \(\(model === info\.override \|\| "
+                         r"\(info\.override === null && model === info\.default\)\) && nextModel === activeModel\) "
+                         r"\{\s*closeModelPicker\(true\);\s*return;")
+        self.assertRegex(request, r"if \(!\(busy\(s\) && nextModel !== activeModel\)\) "
+                         r"\{\s*apply\(\);\s*return;\s*\}[\s\S]*?confirm\.hidden = false;")
+
     def test_default_model_settings_copy(self):
         source = ui_source()
         for text in (

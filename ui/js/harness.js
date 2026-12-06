@@ -572,8 +572,8 @@
   }
 
   function renderPickerActions(picker) {
-    const {info, options, index, actions} = picker;
-    const candidate = options[index]?.id ?? info.selected ?? info.current;
+    const {info, actions} = picker;
+    const candidate = info.selected ?? info.current;
     actions.replaceChildren();
     const save = model => async () => {
       if (picker.saving) return;
@@ -599,7 +599,9 @@
       }
     };
     if (candidate && candidate !== info.default) {
-      actions.append(button(`设为 ${cliNames[info.cli]} 默认`, save(candidate)));
+      const setDefault = button(`设为 ${cliNames[info.cli]} 默认`, save(candidate));
+      setDefault.title = `将 ${candidate} 设为 ${cliNames[info.cli]} 默认`;
+      actions.append(setDefault);
     }
     if (info.override !== null) actions.append(button("跟随默认", () => requestModel(picker, null)));
     if (info.default !== null) actions.append(button("恢复 CLI 自带默认", save(null), "harness-model-reset"));
@@ -614,13 +616,13 @@
       picker.input.setAttribute("aria-activedescendant", active.id);
       active.scrollIntoView({block:"nearest"});
     } else picker.input.removeAttribute("aria-activedescendant");
-    renderPickerActions(picker);
   }
 
   function renderModelOptions(picker) {
-    const {info, input, list} = picker;
+    const {info, input, list, confirm} = picker;
     const typed = input.value.trim();
     const query = typed.toLowerCase();
+    const activeModel = info.current ?? info.selected;
     const options = info.options.slice();
     for (const id of [info.current, info.selected, info.default]) {
       if (id && !options.some(option => option.id === id)) options.push({id, label:id});
@@ -634,7 +636,7 @@
     picker.options.forEach(({id, label, source}, index) => {
       const option = el("div", "harness-model-option");
       option.setAttribute("role", "option");
-      const currentModel = id === info.current;
+      const currentModel = activeModel !== null && id === activeModel;
       option.setAttribute("aria-selected", String(currentModel));
       option.id = list.id + "-" + index;
       option.append(el("span", "harness-model-check", currentModel ? "✓" : ""),
@@ -646,7 +648,9 @@
       list.append(option);
     });
     picker.empty.hidden = !!picker.options.length;
-    highlightModel(picker, -1);
+    confirm.hidden = true;
+    renderPickerActions(picker);
+    highlightModel(picker, typed && picker.options.length ? 0 : -1);
     placeModelPicker(picker);
   }
 
@@ -686,7 +690,6 @@
     input.focus({preventScroll:true});
     input.oninput = () => {
       if (!picker.info || picker.saving) return;
-      confirm.hidden = true;
       pickerError(picker);
       renderModelOptions(picker);
     };
@@ -699,8 +702,7 @@
         highlightModel(picker, picker.index < 0 ? (step > 0 ? 0 : length - 1) : (picker.index + step + length) % length);
       } else if (event.key === "Enter") {
         event.preventDefault();
-        const choice = picker.options[picker.index] ||
-          picker.options.find(option => option.id === input.value.trim()) || picker.options[0];
+        const choice = picker.options[picker.index] || picker.options[0];
         requestModel(picker, choice.id);
       }
     };
@@ -712,7 +714,9 @@
     } catch (error) {
       if (modelPicker !== picker) return;
       empty.hidden = true;
-      pickerError(picker, error.message + "。请重新打开模型列表。");
+      const message = String(error?.message || "无法读取模型清单").trim().replace(/[。.!！?？]+$/, "");
+      pickerError(picker, /请重试|请重新打开模型列表/.test(message)
+        ? `${message}。` : `${message}。请重新打开模型列表。`);
     }
   }
 
@@ -722,7 +726,9 @@
     if (picker.saving || !writable(s) || s.changingModel || s.changingPermission) return;
     pickerError(picker, modelNameError(model));
     if (!picker.error.hidden) return;
-    if (model === info.override && (s.model ?? s.selected) === info.selected) {
+    const nextModel = model ?? info.default;
+    const activeModel = s.model ?? info.current ?? info.selected;
+    if ((model === info.override || (info.override === null && model === info.default)) && nextModel === activeModel) {
       closeModelPicker(true);
       return;
     }
@@ -730,11 +736,13 @@
       closeModelPicker(true);
       void setModel(s, model);
     };
-    if (!busy(s)) { apply(); return; }
-    const next = model ?? info.default ?? "CLI 自带默认";
+    if (!(busy(s) && nextModel !== activeModel)) { apply(); return; }
+    const next = nextModel ?? "CLI 自带默认";
     confirm.hidden = false;
+    picker.actions.hidden = true;
     const cancel = button("暂不切换", () => {
       confirm.hidden = true;
+      renderPickerActions(picker);
       placeModelPicker(picker);
       input.focus({preventScroll:true});
     });
