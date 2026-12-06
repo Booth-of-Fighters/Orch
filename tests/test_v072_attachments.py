@@ -269,5 +269,5 @@ class TestAttachmentUI(unittest.TestCase):
         self.assertRegex(
             css,
             r"\.harness-attachment-sent img\s*\{\s*"
-            r"width:auto; height:auto; max-width:min\(160px,100%\); max-height:120px",
+            r"width:auto; height:auto; max-width:160px; max-height:120px",
         )
