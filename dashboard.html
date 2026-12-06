@@ -151,16 +151,20 @@ button[hidden]{display:none}
 [data-theme="lumen"] .staff-g{stroke:#F3F1FB}                                         /* 浅色主题：谱纸是浅的 */
 .edge.flowing .staff-l{stroke:color-mix(in srgb,var(--c) 62%,var(--line-interactive));opacity:.9}
 .edge.hl .staff-l{stroke:var(--c);opacity:1}
-.note{color:var(--c)}
+.note,.note-ghost{color:var(--c)}
 .note{filter:drop-shadow(0 0 4px var(--c))}
-.note-tail{fill:none;stroke:color-mix(in srgb,var(--c) 55%,#fff);stroke-linecap:butt}  /* 尾迹：音符身后一道渐细渐淡的光，比谱线亮一档；看得出往哪边走 */
-.barline{fill:none;stroke:var(--c);stroke-width:.9}.barline.thick{stroke-width:2.8}    /* 终止线：谱线到这一头结束 */
+.note-track{fill:none;stroke:none}                                                     /* 音符走的路，本身不画 */
+.note-tail{fill:none;stroke:color-mix(in srgb,var(--c) 45%,#fff);stroke-linecap:round} /* 流光：比谱线亮，一头亮一头淡 */
+.note-tails{filter:drop-shadow(0 0 3px var(--c))}
+.barline{fill:none;stroke:var(--c);stroke-width:.9}.barline.thick{stroke-width:2.8}    /* 终止线：音符到这里结束 */
 .note-shape ellipse,.note-shape polygon{fill:currentColor}                             /* 形状定义在 defs 里，<use> 引用时选择器只认 defs 里的原件，颜色靠 currentColor 传进去 */
 .note-shape path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round}
-.edge.recent .note{opacity:.6;filter:none}.edge.recent .note-tails{opacity:.6}                                             /* 刚演完的：音符少一些、慢一些、淡一些 */
-[data-theme="lumen"] .note{color:color-mix(in srgb,var(--c) 68%,#2A2450);filter:none}
-[data-theme="lumen"] .note-tail{stroke:color-mix(in srgb,var(--c) 68%,#2A2450)}   /* 浅底上把音符压深一点 */
-:root[data-vram="saver"] .note{filter:none}                                           /* 省显存：音符照走，不加辉光 */
+.edge.recent .note,.edge.recent .note-tails{filter:none}                               /* 刚演完的：少一些、慢一些、淡一些（淡在脚本里算），不加辉光 */
+[data-theme="lumen"] .note,[data-theme="lumen"] .note-ghost{color:color-mix(in srgb,var(--c) 68%,#2A2450)}   /* 浅底上把音符压深一点 */
+[data-theme="lumen"] .note,[data-theme="lumen"] .note-tails{filter:none}
+[data-theme="lumen"] .note-tail{stroke:color-mix(in srgb,var(--c) 78%,#2A2450)}
+:root[data-vram="saver"] .note,:root[data-vram="saver"] .note-tails{filter:none}       /* 省显存：不加辉光，也不画残影 */
+:root[data-vram="saver"] .note-ghost{display:none}
 .buoy{cursor:pointer}
 .buoy rect{fill:var(--card);stroke:color-mix(in srgb,var(--c) 55%,var(--line-2));stroke-width:1}
 .buoy:hover rect{stroke:var(--c)}
@@ -4078,30 +4082,57 @@ const NOTE_KINDS = ["e", "q", "b", "q", "e", "e", "b", "q"];
 const NOTE_LIFTS = [-2.6, 1.3, -1.3, 2.6, 1.3, -2.6, -1.3];      // 高低错开，落在线上或线间（半个线距 1.3 一级）；不离中线太远，尾迹在中线上
 // 在一条有任务的五线谱上放音符。大约隔 46（刚演完的隔 84）放一个，每秒走 60（刚演完的 30），所以谱线长短不同、音符的疏密和快慢是一样的。
 // 用 SVG 自带的动画沿路径走，不用脚本每帧去挪；系统开了「减少动态效果」时音符停在谱线上不动。
-// 不画箭头，方向靠两样东西：
-//   尾迹——每个音符身后拖一道越来越细、越来越淡的光，截一帧静止的也看得出往哪边走；
-//   终止线——终点那头一细一粗两道竖线。
-// 尾迹不是每个音符各带一个：整条谱上只有三层虚线（长而细、中、短而粗，叠起来就是一头粗一头细），
-// 虚线的周期等于音符的间隔，和音符同步往前挪，所以拐弯时尾迹也贴着谱线走，音符再多也只多三个动画。
-const NOTE_TAILS = [[27, 1.4, 0.3], [18, 2.6, 0.42], [10, 3.8, 0.6]];      // [长, 粗, 不透明度]
-const NOTE_TAIL_LEAD = 3;                                                   // 尾迹的头离符头中心多远
+// 不画箭头，方向靠这几样东西：
+//   残影——每个音符身后跟着三个越来越淡的自己，沿同一条路晚一点到；
+//   流光——每个音符身后一道渐细渐淡、带辉光的光带；
+//   终止线——终点那头一细一粗两道竖线。音符只走到终止线前，在那里淡出，不穿过去。
+// 流光不是每个音符各带一个：整条谱上只有几层虚线（越长的越细，叠起来就是一头亮一头淡的渐变），
+// 虚线的周期等于音符的间隔，和音符同步往前挪，所以拐弯时也贴着谱线走，音符再多动画也不多。
+const NOTE_STOP = 13;                                                       // 音符走到离终点多远为止（终止线的细线在 8.2）
+const NOTE_GHOSTS = [[7, 0.46], [14, 0.27], [21, 0.13]];                    // 残影：[落后多远, 不透明度]
+const NOTE_TAILS = [[34, 1.0], [28, 1.5], [22, 2.0], [16, 2.5], [11, 3.0], [6, 3.4]];      // 流光：[长, 粗]，每层同样淡，叠得越多越亮
+const NOTE_TAIL_ALPHA = 0.17;
+const NOTE_TAIL_LEAD = 3;                                                   // 流光的头离符头中心多远
+let flowTrackSeq = 0;
 function addNotes(g, e, path) {
   const live = e.flow.active;
-  const count = Math.max(1, Math.round(e.len / (live ? 46 : 84)));
-  const gap = e.len / count;                                               // 相邻两个音符实际隔多远
-  // 走一个间隔用的毫秒数取整，一整圈就是它的整数倍：音符和尾迹的周期严格对得上，页面开多久都不会错开
-  const beat = Math.max(1, Math.round(gap / (live ? 60 : 30) * 1000));
-  const sec = ms => (ms / 1000).toFixed(3) + "s";
   const svgEl = (name, cls) => { const el = document.createElementNS(SVGNS, name); if (cls) el.setAttribute("class", cls); return el; };
   const at = len => path.getPointAtLength(Math.max(0, Math.min(e.len, len)));
   const angle = len => { const p = at(len - 1), q = at(len + 1); return Math.atan2(q.y - p.y, q.x - p.x); };
+  // 终止线：垂直于谱线，刚好跨过五根线。粗的贴着终点，细的在它前面一点。
+  const bar = (len, cls) => {
+    const p = at(len), a = angle(len), nx = -Math.sin(a) * 5.65, ny = Math.cos(a) * 5.65;
+    const line = svgEl("path", cls);
+    line.setAttribute("d", "M" + (p.x - nx).toFixed(1) + "," + (p.y - ny).toFixed(1) + " L" + (p.x + nx).toFixed(1) + "," + (p.y + ny).toFixed(1));
+    g.appendChild(line);
+  };
+  if (e.len > 24) { bar(e.len - 8.2, "barline"); bar(e.len - 3.4, "barline thick"); }
+  // 音符和流光走的路：原路截到终止线前。截出来的这条路只画流光，音符用 <mpath> 引用它。
+  const reach = e.len - NOTE_STOP;
+  if (reach < 30) return;
+  let run = "";
+  for (let s = 0; s < reach; s += 1.5) { const p = at(s); run += (s ? " L" : "M") + p.x.toFixed(2) + "," + p.y.toFixed(2); }
+  const last = at(reach);
+  run += " L" + last.x.toFixed(2) + "," + last.y.toFixed(2);
+  const track = svgEl("path", "note-track");
+  track.id = "flow-track-" + (++flowTrackSeq);
+  track.setAttribute("d", run);
+  g.appendChild(track);
+  const span = track.getTotalLength();
+  const count = Math.max(1, Math.round(span / (live ? 46 : 84)));
+  const gap = span / count;                                                // 相邻两个音符实际隔多远
+  // 走一个间隔用的毫秒数取整，一整圈就是它的整数倍：音符、残影和流光的周期严格对得上，页面开多久都不会错开
+  const beat = Math.max(1, Math.round(gap / (live ? 60 : 30) * 1000));
+  const lap = beat * count;
+  const sec = ms => (ms / 1000).toFixed(3) + "s";
+  const dim = live ? 1 : 0.6;                                              // 刚演完的整体淡一些
   const tails = svgEl("g", "note-tails");
-  for (const [long, wide, alpha] of NOTE_TAILS) {
+  for (const [long, wide] of NOTE_TAILS) {
     if (gap < long + 8) continue;
     const tail = svgEl("path", "note-tail");
-    tail.setAttribute("d", e.d);
+    tail.setAttribute("d", run);
     tail.setAttribute("stroke-width", wide);
-    tail.setAttribute("opacity", alpha);
+    tail.setAttribute("opacity", (NOTE_TAIL_ALPHA * dim).toFixed(3));
     tail.setAttribute("stroke-dasharray", long + " " + (gap - long).toFixed(3));
     // 第 0 个音符走到 s 时，虚线的头要在 s − LEAD：偏移量 = 长 + LEAD − s
     const from = long + NOTE_TAIL_LEAD;
@@ -4120,36 +4151,51 @@ function addNotes(g, e, path) {
     tails.appendChild(tail);
   }
   g.appendChild(tails);
+  // 起点淡入、到终止线前淡出：各占十来个单位
+  const fadeIn = Math.min(0.2, 10 / span).toFixed(4), fadeOut = (1 - Math.min(0.2, 12 / span)).toFixed(4);
+  // 把一个音符（或它的残影）放到路上：第 i 个，落后 behind 这么远，不透明度 alpha
+  const put = (cls, kind, lift, i, behind, alpha) => {
+    const el = svgEl("g", cls);
+    const use = svgEl("use");
+    use.setAttribute("href", "#flow-note-" + kind);
+    use.setAttribute("y", lift);
+    el.appendChild(use);
+    if (reduced) {
+      const where = (i + 0.5) * gap - behind;
+      if (where < 0) return;
+      const pt = track.getPointAtLength(where);
+      el.setAttribute("transform", "translate(" + pt.x.toFixed(1) + " " + pt.y.toFixed(1) + ")");
+      el.setAttribute("opacity", alpha);
+    } else {
+      // 落后的距离换成晚出发的时间；再提前一整圈，保证开始时间是负的（页面刚打开时也已经在路上）
+      const begin = sec(Math.round(behind / gap * beat) - beat * i - lap);
+      const move = svgEl("animateMotion");
+      move.setAttribute("dur", sec(lap));
+      move.setAttribute("begin", begin);
+      move.setAttribute("repeatCount", "indefinite");
+      const along = svgEl("mpath");
+      along.setAttribute("href", "#" + track.id);
+      move.appendChild(along);
+      el.appendChild(move);
+      const fade = svgEl("animate");
+      fade.setAttribute("attributeName", "opacity");
+      fade.setAttribute("values", "0;" + alpha + ";" + alpha + ";0");
+      fade.setAttribute("keyTimes", "0;" + fadeIn + ";" + fadeOut + ";1");
+      fade.setAttribute("dur", sec(lap));
+      fade.setAttribute("begin", begin);
+      fade.setAttribute("repeatCount", "indefinite");
+      el.appendChild(fade);
+    }
+    g.appendChild(el);
+  };
   let seed = 0;
   for (const ch of g.dataset.key) seed += ch.charCodeAt(0);       // 每个成员一段自己的旋律，重画时不变
   for (let i = 0; i < count; i++) {
     const lift = NOTE_LIFTS[(seed + i * 3) % NOTE_LIFTS.length];
-    const note = svgEl("g", "note");
-    const use = svgEl("use");
-    use.setAttribute("href", "#flow-note-" + NOTE_KINDS[(seed + i) % NOTE_KINDS.length] + (lift < 0 ? "d" : ""));
-    use.setAttribute("y", lift);
-    note.appendChild(use);
-    if (reduced) {
-      const pt = at((i + 0.5) * gap);
-      note.setAttribute("transform", "translate(" + pt.x.toFixed(1) + " " + pt.y.toFixed(1) + ")");
-    } else {
-      const move = svgEl("animateMotion");
-      move.setAttribute("path", e.d);
-      move.setAttribute("dur", sec(beat * count));
-      move.setAttribute("begin", "-" + sec(beat * i));
-      move.setAttribute("repeatCount", "indefinite");
-      note.appendChild(move);
-    }
-    g.appendChild(note);
+    const kind = NOTE_KINDS[(seed + i) % NOTE_KINDS.length] + (lift < 0 ? "d" : "");
+    for (let k = NOTE_GHOSTS.length - 1; k >= 0; k--) put("note-ghost", kind, lift, i, NOTE_GHOSTS[k][0], +(NOTE_GHOSTS[k][1] * dim).toFixed(3));
+    put("note", kind, lift, i, 0, dim);
   }
-  // 终止线：垂直于谱线，刚好跨过五根线。粗的贴着终点，细的在它前面一点。
-  const bar = (len, cls) => {
-    const p = at(len), a = angle(len), nx = -Math.sin(a) * 5.65, ny = Math.cos(a) * 5.65;
-    const line = svgEl("path", cls);
-    line.setAttribute("d", "M" + (p.x - nx).toFixed(1) + "," + (p.y - ny).toFixed(1) + " L" + (p.x + nx).toFixed(1) + "," + (p.y + ny).toFixed(1));
-    g.appendChild(line);
-  };
-  if (e.len > 24) { bar(e.len - 8.2, "barline"); bar(e.len - 3.4, "barline thick"); }
 }
 // 谱线上的音符往哪边走：每个成员一条五线谱（外加「你 ↔ 总指挥」一条），有任务时音符往任务的方向走。
 //   总指挥派出去的任务：音符从总指挥走向成员；成员交回来：音符从成员走回总指挥。
