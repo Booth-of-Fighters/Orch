@@ -485,6 +485,50 @@ def _evaluate_js_async(window, script: str, name: str = "orch-js") -> None:
 _memory_target_warned = False
 
 
+PAGE_REPLY_TIMEOUT = 4.0      # 向页面取值最多等几秒
+
+
+def _evaluate_js_wait(window, script: str, timeout: float | None = None, name: str = "orch-js"):
+    """向页面取值，最多等 timeout 秒；到点没回话返回 None。
+
+    pywebview 的 evaluate_js 没有时限：页面卡住、或者渲染进程崩了，它就一直等下去，调用它的线程
+    （托盘线程、退出流程）也跟着卡住。这里放到守护线程里去取，自己只等有限的时间。
+    """
+    if window is None:
+        return None
+    box, done = [], threading.Event()
+
+    def run():
+        try:
+            box.append(window.evaluate_js(script))
+        except Exception as exc:
+            _log(f"页面脚本执行失败（{name}）：{exc}")
+        finally:
+            done.set()
+
+    threading.Thread(target=run, daemon=True, name=name).start()
+    limit = PAGE_REPLY_TIMEOUT if timeout is None else timeout
+    if not done.wait(limit):
+        _log(f"页面 {limit:g} 秒没有回应（{name}）")
+        return None
+    return box[0] if box else None
+
+
+def _exit_watchdog(code: int, grace: float = 8.0, hard_exit=os._exit) -> None:
+    """窗口都关了、收尾也做完了，保证进程真的退出。
+
+    pywebview 把函数返回值送回页面用的线程不是守护线程，而且没有时限：页面已经没了、或渲染进程崩了，
+    这种线程会一直等下去，Python 解释器就一直等它，进程退不掉。进程不退，单实例的互斥量也不释放，
+    下次启动会以为 orch 还开着、去找那个已经没有窗口的进程，结果就是打不开。
+    这里留几秒给正常收尾，到点还没退就强制结束。派出去的后台 agent 是独立进程，不受影响。
+    """
+    def kill():
+        time.sleep(max(0.0, grace))
+        hard_exit(code)
+
+    threading.Thread(target=kill, daemon=True, name="orch-exit-watchdog").start()
+
+
 def _window_pinned(window) -> bool:
     """窗口现在是不是置顶的。优先看我们自己记的那一笔（_set_window_on_top 记的），没有再问 pywebview。"""
     mark = getattr(window, "_orch_pinned", None)
@@ -1182,10 +1226,9 @@ class Shell:
             self.console_window = None
         if not self.quitting:
             self.show_window()
-            try:
-                self.window.evaluate_js("window.dispatchEvent(new StorageEvent('storage', {key: 'orch.commanderDock'}))")
-            except Exception:
-                pass
+            # 这个回调跑在 pywebview 的事件线程里（不是守护线程），在这里等页面回话，页面卡住时进程就退不掉
+            _evaluate_js_async(self.window, "window.dispatchEvent(new StorageEvent('storage', {key: 'orch.commanderDock'}))",
+                               "orch-commander-dock")
 
     def dock_console_window(self):
         window = self.console_window
@@ -1235,11 +1278,8 @@ class Shell:
                 pass
         self.show_window()
         if run_id and self.window is not None:
-            try:
-                self.window.evaluate_js(
-                    "window.orchOpenRun && window.orchOpenRun(%s)" % json.dumps(str(run_id)))
-            except Exception:
-                pass
+            _evaluate_js_async(self.window, "window.orchOpenRun && window.orchOpenRun(%s)" % json.dumps(str(run_id)),
+                               "orch-open-run")
         return {"ok": True}
 
     def _mode_hook(self, payload):
@@ -1281,19 +1321,17 @@ class Shell:
             elif consoles:
                 description = (f"当前有 {consoles} 个活跃的 Claude 会话，退出后将优雅结束。"
                                "对话记录已由 Claude Code 保存，下次可继续。")
-            try:
-                opened = self.window.evaluate_js(f"""(() => {{
-                    const ui = window.orchDesk;
-                    if (!ui || typeof ui.askQuit !== 'function') return false;
-                    ui.askQuit({count}, {consoles});
-                    const description = document.getElementById('quit-desc');
-                    if ({consoles} && description) description.textContent = {json.dumps(description)};
-                    return true;
-                }})()""")
-                if opened:
-                    return
-            except Exception as exc:
-                _log(f"页面退出确认失败：{exc}")
+            # 页面卡住时不能一直等：到点没回话，就按「页面里的确认框没打开」处理，走下面的原生对话框
+            opened = _evaluate_js_wait(self.window, f"""(() => {{
+                const ui = window.orchDesk;
+                if (!ui || typeof ui.askQuit !== 'function') return false;
+                ui.askQuit({count}, {consoles});
+                const description = document.getElementById('quit-desc');
+                if ({consoles} && description) description.textContent = {json.dumps(description)};
+                return true;
+            }})()""", name="orch-ask-quit")
+            if opened:
+                return
             if consoles:
                 try:
                     if not self.window.create_confirmation_dialog("退出 orch？", description):
@@ -1316,11 +1354,12 @@ class Shell:
             self._hide_window()
             return False
         if behavior == "quit":
-            if self._active_count() or self._active_console_count():
-                threading.Thread(target=self.request_quit, daemon=True).start()
-                return False
-            self.quitting = True
-            return True
+            # 一律交给 request_quit 在别的线程里做，这里先不关窗：
+            # · 数后台任务要读盘、数 Claude 会话要拿会话池的锁（停会话时那把锁会被占住几秒），都不该在窗口线程上做；
+            # · 原来「没有任务就在这里把 quitting 置上、直接放行」会跳过 quit() 的收尾：独立指挥席窗口开着时，
+            #   主窗口关了它还在，托盘里的「退出」又因为 quitting 已经是真而什么都不做。
+            threading.Thread(target=self.request_quit, daemon=True, name="orch-quit").start()
+            return False
         # 这个回调跑在窗口线程上，不能在这里等页面的返回值（见 _evaluate_js_async 的说明）。
         _evaluate_js_async(self.window, "window.orchDesk && window.orchDesk.askClose()", "orch-ask-close")
         return False
@@ -1874,13 +1913,16 @@ def main(root: str | None = None, argv: list[str] | None = None) -> int:
         return 0 if args.tray else _focus_existing(orch, root)
 
     shell = Shell(orch, root, tray_only=args.tray)
+    code = 1
     try:
-        return shell.start()
+        code = shell.start()
+        return code
     except Exception as exc:
         _log(f"启动失败：{exc}")
         return 1
     finally:
         shell.cleanup()
+        _exit_watchdog(code if isinstance(code, int) else 1)
 
 
 if __name__ == "__main__":
