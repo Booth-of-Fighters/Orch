@@ -19,7 +19,7 @@ const starfield = (() => {
   let width = 0, height = 0, pixelRatio = 1, frame = 0, lastTick = 0, drawnAt = 0, activeAt = 0;
   let nextSymbolAt = 0, palette = {}, paletteDirty = true, geometryDirty = true, suspended = false;
   let released = false, hostHidden = false, saver = false;
-  const visible = () => !document.hidden && !suspended && !hostHidden && !commanderWindow && innerWidth > 0 && innerHeight > 0;
+  const visible = () => !document.hidden && !suspended && !hostHidden && innerWidth > 0 && innerHeight > 0;
   // 画布按屏幕的真实缩放比例建，不再向上取整到 2 倍（125% 缩放时原来要多占一倍半的显存）。
   // 取到 1/8 的整数倍：图集的格子是 56×24，这样格子边界落在整像素上。
   // 省显存档固定按 100% 画：高缩放屏上字符星会略软一点，画布小到原来的几分之一。
@@ -474,7 +474,7 @@ function syncOptics() {
   const lite = autoLite || lsGet("orch.glass") === "lite";
   document.documentElement.dataset.glass = lite ? "lite" : "full";
   document.body.toggleAttribute("data-page-hidden", document.hidden);
-  const run = !commanderWindow && !document.hidden && !reduced && !lite;
+  const run = !document.hidden && !reduced && !lite;
   $("glass-tilt").hidden = !canRequestTilt || orientationAllowed || reduced || lite;
   if (opticsRunning === run) return;
   opticsRunning = run;

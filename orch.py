@@ -427,9 +427,7 @@ def project_id(path: str | Path) -> str:
 _SETTING_DEFAULTS = {
     "restore_last_project": True,
     "launch_claude": "harness",
-    "console_resume": True,
     "autostart_tray": False,
-    "console_width": 420,
     "close_behavior": "ask",
     "auto_model": False,
     "theme": "twilight",
@@ -443,11 +441,6 @@ _SETTING_CHOICES = {
     "starfield": ("dynamic", "static", "off"),
     "vram": ("standard", "saver"),      # saver：工作区面板不模糊背景，星图按 100% 分辨率画
 }
-_XTERM_ASSETS = {
-    f"/assets/vendor/xterm/{name}": content_type
-    for name, content_type in (("xterm.js", "text/javascript"), ("xterm.css", "text/css"),
-                               ("addon-fit.js", "text/javascript"))
-}
 
 
 def _valid_setting(key: str, value) -> bool:
@@ -455,7 +448,7 @@ def _valid_setting(key: str, value) -> bool:
         return False
     if key in _SETTING_CHOICES:
         return value in _SETTING_CHOICES[key]
-    return key != "console_width" or 360 <= value <= 640
+    return True
 
 
 class AppState:
@@ -3386,12 +3379,6 @@ class DashboardState:
             return ctx
         return None
 
-    def console_summary(self) -> dict | None:
-        if self.mode != "desktop":
-            return None
-        hook = self.hooks.get("console_summary")
-        return {"available": False, "sessions": {}, **(hook() if hook else {})}
-
     def follow_activity(self, path) -> dict:
         """别的项目开始了任务：切过去，并记下从哪切来的，页面据此提示「切回」。"""
         root = Path(path).resolve()
@@ -3596,9 +3583,7 @@ def make_handler(state_or_ctx):
             u = urlparse(self.path)
             state.note_client(self.headers.get("X-Orch-Client", ""))
             if u.path == "/":
-                if (resource_path("ui") / "index.html").is_file():
-                    return self._ui("index.html")
-                return self._send(200, dashboard_html().encode("utf-8"), "text/html; charset=utf-8")
+                return self._ui("index.html")
             if u.path.startswith("/ui/"):
                 return self._ui(unquote(u.path[len("/ui/"):]))
             if u.path == "/api/events":
@@ -3618,17 +3603,6 @@ def make_handler(state_or_ctx):
                 if error is not None:
                     return self._json({"error": "bad_config", "detail": error}, 422)
                 return self._json(roles_report(ctx, cfg))
-            if u.path == "/api/console/state":
-                return self._json({"console": state.console_summary()})
-            if u.path in _XTERM_ASSETS:
-                try:
-                    path = resource_path("assets").resolve() / u.path.removeprefix("/assets/")
-                    if path.resolve() != path:
-                        return self._send(404, b"not found", "text/plain")
-                    body = path.read_bytes()
-                except (OSError, RuntimeError):
-                    return self._send(404, b"not found", "text/plain")
-                return self._send(200, body, _XTERM_ASSETS[u.path], cache="public, max-age=3600")
             if font := FONT_ASSET.fullmatch(u.path):
                 try:
                     directory = resource_path("assets/fonts").resolve()
@@ -3738,8 +3712,7 @@ def make_handler(state_or_ctx):
                                    "runs": runs, "now": now.isoformat(timespec="seconds"), "workflow": wf,
                                    "threads": compute_threads(runs),
                                    "characters": chars, "last_switch": state.last_switch,
-                                   "project_id": cur_id, "project_path": str(ctx.root),
-                                   "console": state.console_summary()})
+                                   "project_id": cur_id, "project_path": str(ctx.root)})
             if u.path == "/api/log":
                 rid = q.get("id", [""])[0]
                 try:
@@ -3804,9 +3777,6 @@ def make_handler(state_or_ctx):
                     except (OSError, ValueError, RuntimeError) as exc:
                         runtime_log(f"派活已提交，切换项目失败：{exc}")
                 return
-            if u.path.startswith(("/api/console/", "/api/commander/")):
-                self._discard_body()
-                return self._send(404, b"not found", "text/plain")
             if self.headers.get("X-Orch") != "1":  # 防止其他网页跨站调用
                 self._discard_body()
                 return self._json({"error": "forbidden"}, 403)
@@ -3972,20 +3942,12 @@ def make_handler(state_or_ctx):
                     _events.publish("projects")
                 return self._json({"ok": True})
             if u.path == "/api/shutdown":
-                # 只有网页版看板可以被关掉：桌面版启动时用它把 8765 端口接管过来
+                # 只有网页版看板可以被外部关掉；桌面运行时的生命周期归 Electron 管。
                 if state.mode != "web":
                     return self._json({"ok": False, "error": "desktop_host"}, 409)
                 self._json({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
-            if u.path in ("/api/window/focus", "/api/window/mode"):
-                hook = state.hooks.get(u.path.rsplit("/", 1)[1])
-                if state.mode != "desktop" or hook is None:
-                    return self._json({"ok": False, "error": "no_desktop"}, 409)
-                if u.path == "/api/window/focus":
-                    hook(data.get("path"), data.get("run_id"))
-                    return self._json({"ok": True})
-                return self._json(hook(data))
             self._send(404, b"not found", "text/plain")
 
     return H
@@ -4056,15 +4018,6 @@ def _dashboard_target(ctx: Ctx, app: AppState, port: int | None) -> tuple[Ctx | 
 
 
 def cmd_dashboard(ctx: Ctx, a):
-    if a.desktop:
-        import desktop
-
-        argv = sys.argv
-        sys.argv = argv[:1]  # desktop.main 会重新解析命令行。
-        try:
-            sys.exit(desktop.main(root=a.root))
-        finally:
-            sys.argv = argv
     app = AppState()
     ctx, port = _dashboard_target(ctx, app, a.port)
     state = DashboardState(ctx, app=app)
@@ -4454,20 +4407,6 @@ def cmd_runtime(ctx: Ctx, a):
                 sessions.join(max(0.0, deadline - time.monotonic()))
 
 
-def dashboard_html() -> str:
-    """每次请求都重新读，改 dashboard.html 刷新页面就能看到。"""
-    try:
-        return resource_path("dashboard.html").read_text(encoding="utf-8")
-    except OSError:
-        return DASHBOARD_HTML
-
-
-try:
-    DASHBOARD_HTML = resource_path("dashboard.html").read_text(encoding="utf-8")
-except FileNotFoundError:
-    DASHBOARD_HTML = ""
-
-
 # ───────────────────────── 命令行入口 ─────────────────────────
 
 def build_parser() -> argparse.ArgumentParser:
@@ -4537,7 +4476,6 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("dashboard", help="打开网页看板")
     s.add_argument("--port", type=int)
     s.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
-    s.add_argument("--desktop", action="store_true", help="打开桌面看板")
 
     s = sub.add_parser("runtime", help="启动桌面运行时")
     s.add_argument("--port", type=int)

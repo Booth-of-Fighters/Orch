@@ -1,17 +1,13 @@
-"""省显存的三处改动：星图按真实缩放比例建画布、看板外层不重复模糊、看不见时释放画布。"""
+"""省显存的两处改动：星图按真实缩放比例建画布、看板外层不重复模糊。"""
 from __future__ import annotations
 
 import re
 import sys
-import threading
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-
-import desktop  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _ui import ui_source  # noqa: E402
@@ -60,45 +56,6 @@ class GlassBudgetTest(unittest.TestCase):
         self.assertRegex(HTML, r"\.lane\.glass,\.threads,\.events-panel\{[^}]*backdrop-filter:var\(--work-blur\)")
 
 
-class FakeWindow:
-    def __init__(self, fail=False):
-        self.calls, self.fail, self.done = [], fail, threading.Event()
-
-    def evaluate_js(self, script):
-        self.calls.append(script)
-        self.done.set()
-        if self.fail:
-            raise RuntimeError("页面还没加载好")
-
-
-class NotifyWindowHiddenTest(unittest.TestCase):
-    def notify(self, window, hidden):
-        desktop.Shell._notify_window_hidden(SimpleNamespace(window=window), hidden)
-
-    def test_tells_the_page_and_does_not_block(self):
-        for hidden, word in ((True, "true"), (False, "false")):
-            window = FakeWindow()
-            self.notify(window, hidden)
-            self.assertTrue(window.done.wait(2))
-            self.assertEqual(len(window.calls), 1)
-            self.assertIn(f"window.orchDesk.windowHidden({word})", window.calls[0])
-            self.assertTrue(window.calls[0].startswith("window.orchDesk && window.orchDesk.windowHidden && "))
-
-    def test_missing_window_or_failing_page_is_harmless(self):
-        self.notify(None, True)
-        window = FakeWindow(fail=True)
-        self.notify(window, True)
-        self.assertTrue(window.done.wait(2))
-
-    def test_hide_show_and_minimize_are_wired(self):
-        source = (ROOT / "desktop.py").read_text(encoding="utf-8")
-        hide = source[source.index("    def _hide_window(self):"):]
-        self.assertIn("self._notify_window_hidden(True)", hide[:400])
-        show = source[source.index("    def show_window(self):"):]
-        self.assertIn("self._notify_window_hidden(False)", show[:250])
-        self.assertIn('getattr(self.window.events, "minimized", None)', source)
-
-
 class SaverSettingTest(unittest.TestCase):
     def test_backend_accepts_the_setting(self):
         import orch
@@ -128,47 +85,6 @@ class SaverSettingTest(unittest.TestCase):
     def test_changing_only_the_ratio_keeps_the_stars(self):
         self.assertIn("const resized = width !== innerWidth || height !== innerHeight;", HTML)
         self.assertIn("if (resized || released || pixelRatio !== ratio) {", HTML)
-
-
-class MemoryTargetTest(unittest.TestCase):
-    def setUp(self):
-        self.calls = []
-        self._orig = desktop._set_webview_memory_target
-        desktop._set_webview_memory_target = lambda window, low: self.calls.append(low) or True
-        self._orig_js = desktop._evaluate_js_async
-        desktop._evaluate_js_async = lambda *a, **k: None
-
-    def tearDown(self):
-        desktop._set_webview_memory_target = self._orig
-        desktop._evaluate_js_async = self._orig_js
-
-    def test_low_when_hidden_normal_when_back(self):
-        shell = SimpleNamespace(window=object())
-        desktop.Shell._notify_window_hidden(shell, True)
-        self.assertEqual((self.calls, shell._memory_low), ([True], True))
-        desktop.Shell._notify_window_hidden(shell, False)
-        self.assertEqual((self.calls, shell._memory_low), ([True, False], False))
-
-    def test_safety_net_restores_once_when_the_window_is_in_front(self):
-        shell = SimpleNamespace(window=object(), _memory_low=True)
-        desktop.Shell.restore_memory_target_if_visible(shell, False)      # 不在前台：不动
-        self.assertEqual(self.calls, [])
-        desktop.Shell.restore_memory_target_if_visible(shell, True)
-        desktop.Shell.restore_memory_target_if_visible(shell, True)       # 第二次不重复设
-        self.assertEqual((self.calls, shell._memory_low), ([False], False))
-
-    def test_real_function_is_harmless_without_a_webview(self):
-        real = self._orig
-        self.assertIs(real(None, True), False)
-        self.assertIs(real(SimpleNamespace(), True), False)               # 没有 native：不是 pywebview 的窗口
-        self.assertIs(real(SimpleNamespace(native=SimpleNamespace(browser=None)), False), False)
-
-    def test_request_is_posted_not_awaited(self):
-        source = (ROOT / "desktop.py").read_text(encoding="utf-8")
-        body = source[source.index("def _set_webview_memory_target"):source.index("def _same_path")]
-        self.assertIn("form.BeginInvoke(Action(apply))", body)            # 投递，不等结果
-        self.assertNotIn("form.Invoke(", body)
-        self.assertNotIn("evaluate_js", body)
 
 
 if __name__ == "__main__":

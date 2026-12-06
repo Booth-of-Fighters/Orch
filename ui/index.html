@@ -160,64 +160,6 @@
       </div>
     </aside>
   </div>
-  <section class="commander-pane" id="commander-pane" aria-labelledby="commander-title" hidden>
-    <header class="commander-head">
-      <span class="commander-mini-avatar" aria-hidden="true"><img id="commander-avatar" alt="" hidden></span>
-      <div class="commander-identity">
-        <h2 id="commander-title">指挥席</h2>
-        <div class="commander-project-row">
-          <span id="commander-project"></span>
-          <button id="commander-follow-current" type="button" hidden>切回当前</button>
-        </div>
-        <span id="commander-mini-status" role="status"></span>
-      </div>
-      <div class="commander-controls" id="commander-controls" hidden>
-        <button id="commander-pin" type="button" aria-pressed="false" aria-label="置顶窗口" title="置顶窗口" hidden>
-          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.6 1.6 14.4 6.4 12.5 8.3 10.9 7.9 7.6 11.2 7.9 12.9 6.4 14.4 1.6 9.6 3.1 8.1 4.8 8.4 8.1 5.1 7.7 3.5 9.6 1.6ZM5.2 10.8 1.8 14.2" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-        </button>
-        <button id="commander-lock" type="button" aria-pressed="false" aria-label="锁定项目" title="锁定项目" hidden>
-          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.3"/></svg>
-        </button>
-        <button id="commander-window" type="button">拆出副窗</button>
-        <button id="commander-external" type="button">在终端打开</button>
-        <button id="commander-restart" type="button">重启会话</button>
-        <button id="commander-hide" type="button">收起</button>
-      </div>
-    </header>
-    <button class="commander-progress" id="commander-progress" type="button" hidden></button>
-    <div class="commander-body">
-      <div id="commander-term" aria-label="Claude 终端" hidden></div>
-      <div id="commander-chat" hidden>
-        <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="和 Claude 的对话" tabindex="0"></div>
-        <form class="chat-form" id="chat-form">
-          <textarea id="chat-input" rows="1" aria-label="给 Claude 发消息" placeholder="给 Claude 发消息（Enter 发送，Shift+Enter 换行）"></textarea>
-          <button id="chat-stop" type="button" hidden>停止</button>
-          <button class="btn-primary" id="chat-send" type="submit">发送</button>
-        </form>
-      </div>
-      <div class="commander-card" id="commander-card">
-        <div class="commander-card-inner">
-          <h3 id="commander-card-title" hidden></h3>
-          <p id="commander-card-copy">在桌面版里使用指挥席</p>
-          <code id="commander-card-command" hidden></code>
-          <div class="commander-card-actions" id="commander-card-actions" hidden></div>
-        </div>
-      </div>
-    </div>
-    <div class="commander-chips" id="commander-chips" aria-label="快捷指令" hidden>
-      <button type="button" data-command="请按 CLAUDE.md 工作流为以下需求出方案：" title="填入输入框，不自动发送">规划新需求</button>
-      <button type="button" data-command="运行 orch status 汇报当前进度" data-submit title="立即发送：运行 orch status 汇报当前进度">查看进度</button>
-      <button type="button" data-command="请验收最近交付的单" title="填入输入框，不自动发送">验收</button>
-      <button type="button" data-command="/compact" data-submit title="立即发送：/compact">压缩上下文</button>
-    </div>
-    <footer class="commander-status">
-      <span class="commander-dot" aria-hidden="true"></span>
-      <span id="commander-status" role="status">待命</span>
-      <button id="commander-cancel-start" type="button" hidden>停止启动</button>
-    </footer>
-    <div class="commander-resize" id="commander-resize" role="separator" aria-label="调整指挥席宽度" aria-orientation="vertical"
-         aria-valuemin="360" aria-valuemax="640" aria-valuenow="420" tabindex="0"></div>
-  </section>
   <div class="console">
 <div class="flow-fold" id="flow-fold"><div class="flow-clip">
 <section class="flow-wrap glass" id="flow-wrap">
@@ -447,15 +389,6 @@
       <label class="settings-check"><input type="checkbox" name="restore_last_project" aria-describedby="settings-restore-help">启动时恢复上次项目</label>
       <p id="settings-restore-help">打开 orch 自动载入上次关闭前的项目目录。</p>
     </div>
-    <label class="settings-field">打开项目后启动 Claude
-      <select name="launch_claude">
-        <option value="chat">聊天界面（推荐）</option>
-        <option value="embedded">内置终端</option>
-        <option value="external">外部 Windows Terminal</option>
-        <option value="manual">手动启动</option>
-      </select>
-    </label>
-    <label class="settings-check"><input type="checkbox" name="console_resume">启动时继续上次对话</label>
     <label class="settings-field">关闭主窗口时
       <select name="close_behavior">
         <option value="ask">每次询问</option>
@@ -466,11 +399,6 @@
     <div class="settings-field">
       <label class="settings-check"><input type="checkbox" name="autostart_tray" aria-describedby="settings-tray-help">登录 Windows 时自动启动服务</label>
       <p id="settings-tray-help">开机静默驻留系统托盘并启动本地看板服务，不自动弹窗，也不自动唤醒 Claude。</p>
-    </div>
-    <div class="settings-field settings-width-field">
-      <label for="settings-console-width">指挥席宽度</label>
-      <output id="settings-width" for="settings-console-width"></output>
-      <input id="settings-console-width" type="range" name="console_width" min="360" max="640" step="1">
     </div>
     <fieldset class="settings-group">
       <legend>外观与性能</legend>
@@ -517,15 +445,6 @@
       <button class="btn-primary" id="roles-apply" type="button">应用新分工</button>
     </div>
   </section>
-</dialog>
-
-<dialog id="commander-restart-dialog" aria-labelledby="commander-restart-title">
-  <h2 id="commander-restart-title" class="card-title">重启 Claude 会话？</h2>
-  <p class="card-desc">将结束当前 Claude 会话并开启新会话。之前的对话记录仍会保存在本地。</p>
-  <div class="settings-actions">
-    <button id="commander-restart-cancel" type="button" autofocus>取消</button>
-    <button class="btn-primary" id="commander-restart-confirm" type="button">重启会话</button>
-  </div>
 </dialog>
 
 <dialog id="harness-permission-dialog" class="shatter-dialog" aria-labelledby="harness-permission-title" aria-describedby="harness-permission-copy">

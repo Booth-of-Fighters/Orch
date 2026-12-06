@@ -39,17 +39,14 @@ jobs:
         run: python -m pip install --upgrade pip pyinstaller pywebview pystray Pillow pywinpty
 
       # test_audio 和 test_demo 检查的是宣传视频的渲染产物，仓库里没有这些文件，和打包无关。
-      # runner 是英文系统（cp1252）。test_console 里有个子进程把中文 print 到管道，父进程再按系统编码读回来，
-      # 两头都要是 UTF-8 才不报错，所以这一步开 Python 的 UTF-8 模式。
       - name: Unit tests
         env:
           PYTHONUTF8: '1'
         run: >
           python -m unittest -v
-          tests.test_accounts tests.test_chat tests.test_chat_ui tests.test_closing
-          tests.test_console tests.test_console_api tests.test_console_ui
+          tests.test_accounts tests.test_settings_api
           tests.test_dashboard tests.test_desktop_core tests.test_desktop_shell
-          tests.test_flow_layout tests.test_follow tests.test_glass_ui tests.test_history tests.test_lanes tests.test_pin
+          tests.test_flow_layout tests.test_follow tests.test_glass_ui tests.test_history tests.test_lanes
           tests.test_privacy_scan tests.test_release tests.test_skills_note tests.test_threads
           tests.test_v06_backend tests.test_v06_ui tests.test_vram
 

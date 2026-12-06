@@ -1,5 +1,5 @@
 .tier-badge{color:var(--accent);border-color:var(--line-interactive)}
-.dialog-card,.palette-card,#history-dialog,#settings-dialog,#commander-restart-dialog{
+.dialog-card,.palette-card,#history-dialog,#settings-dialog{
   background:var(--panel-work);border-color:var(--line-interactive)
 }
 button,select,input[type="checkbox"],input[type="radio"]{accent-color:var(--accent)}
@@ -99,7 +99,6 @@ body[data-page-hidden] :is(.neon-tri,.neon-spin){animation-play-state:paused}
 .drawer.open{visibility:visible;pointer-events:auto;opacity:1;transition:transform 260ms var(--ease-out),opacity 260ms var(--ease-out),visibility 0s}
 .drawer.open #d-body{animation:content-in 225ms var(--ease-out) 35ms both}
 .drawer.open #d-body[data-tab-motion]{animation:none}
-.commander-pane{animation:none}
 @keyframes content-in{from{opacity:0}}
 .popover,.follow-toast,.toast,#more-menu{transition:opacity 130ms var(--ease-in),transform 130ms var(--ease-in)}
 .popover.show,.follow-toast.show,.toast.show,#more-menu.show{transition-duration:180ms;transition-timing-function:var(--ease-out)}
@@ -256,4 +255,4 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
 .char-bay[data-install-ready]:is(:hover,:focus-within) .bay-install-hint::after{opacity:1}
 .char-bay[data-install] :is(.char-state,.char-detail,.char-task){display:none}
 /* 弹窗不透明，后面的字不会透出来 */
-.dialog-card,.palette-card,#history-dialog,#settings-dialog,#commander-restart-dialog{background:var(--overlay)}
+.dialog-card,.palette-card,#history-dialog,#settings-dialog{background:var(--overlay)}

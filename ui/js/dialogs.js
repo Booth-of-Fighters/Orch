@@ -1,18 +1,13 @@
 "use strict";
 /* ── 桌面外壳：项目、浮层、欢迎页、对话框 ─── */
 function detectDesktop() {
-  return !!(window.pywebview && window.pywebview.api);
+  return typeof window.orchHost === "object" && window.orchHost !== null;
 }
 function setPin(on) {
   const btn = $("pin-btn");
   btn.classList.toggle("on", !!on);
   btn.setAttribute("aria-pressed", on ? "true" : "false");
   btn.title = on ? "取消置顶" : "置顶窗口";
-  if (commanderWindow) {
-    $("commander-pin").setAttribute("aria-pressed", String(!!on));
-    $("commander-pin").title = btn.title;
-    $("commander-pin").setAttribute("aria-label", btn.title);
-  }
 }
 function activeProject() {
   if (lockedId) {
@@ -33,18 +28,11 @@ function applyRuntime() {
     pill.classList.toggle("online", clients > 0);
     text.textContent = ":" + runtime.port + (clients > 0 ? " · " + clients : "");
     pill.title = "网页副屏" + (clients > 0 ? " · " + clients + " 个在线" : "");
-  } else if (runtime.mode === "desktop") {
-    pill.hidden = false;
-    pill.classList.remove("mono");
-    dot.hidden = true;
-    pill.classList.remove("online");
-    text.textContent = "桌面主机在线 · 唤回窗口";
-    pill.title = "唤回桌面窗口";
   } else {
     pill.hidden = true;
   }
   $("pin-btn").hidden = !desktopUI;
-  if (!commanderWindow) setPin(!!(runtime.window && runtime.window.pinned));
+  setPin(!!(runtime.window && runtime.window.pinned));
   $("welcome-pick").hidden = !desktopUI;
   syncWelcomeCopy();
   $("first-run-reveal").hidden = $("first-run-config").hidden = !desktopUI;
@@ -58,17 +46,10 @@ function applyRuntime() {
   }
   renderTop();
   renderPopSync();
-  if (desktopUI && !commanderWindow && !commander.desktopOpenInitialized) {
-    commander.desktopOpenInitialized = true;
-    const saved = lsGet("orch.commanderOpen");
-    commander.open = saved === null ? window.innerWidth >= 1200 : saved === "1";
-  }
   if (!commander.settingsRequested) {
     commander.settingsRequested = true;
     readCommanderSettings().catch(() => { commander.settingsRequested = false; });
   }
-  renderCommander();
-  scheduleCommanderPoll();
 }
 async function refreshRuntime() {
   if (document.hidden) return;
@@ -127,10 +108,7 @@ function showWelcome() {
   hideInstallCenter();
   $("install-menu-item").hidden = true;
   doctorAt = 0;
-  if (!already) {
-    renderWelcomeRecent();
-    renderCommander();
-  }
+  if (!already) renderWelcomeRecent();
   if (!projectsLoaded) loadProjects();
 }
 function hideWelcome() {
@@ -178,14 +156,14 @@ function showState(kind, ap, detail) {
     if (desktopUI) {
       actions.appendChild(actionButton("打开配置文件", () => {
         const base = String(project.path || state.projectPath || "").replace(/[\\/]+$/, "");
-        callDesk("open_file", base + "\\agents.toml");
+        callHost("open_file", base + "\\agents.toml");
       }));
     }
     actions.appendChild(actionButton("重新加载", () => boot(), true));
   } else {
     if (desktopUI) {
       actions.appendChild(actionButton("重新定位", async () => {
-        const path = await callDesk("pick_folder");
+        const path = await callHost("pick_folder");
         if (path) switchProject(path);
       }, true));
     }
@@ -197,7 +175,6 @@ function showState(kind, ap, detail) {
     }, !desktopUI));
   }
   $("state-card").hidden = false;
-  renderCommander();
 }
 function ensureView() {
   if (!runtime || lockedId) return;
@@ -323,7 +300,7 @@ function renderPalette() {
   box.innerHTML = items.map((p, i) => {
     const badge = p.active_runs > 0 ? '<span class="p-badge">▶ ' + p.active_runs + '</span>'
       : (p.valid ? "" : '<span class="p-badge invalid">失效</span>');
-    const decision = desktopUI && waitingProject(p.id) ? '<span class="commander-decision">◆ 待确认</span>' : "";
+    const decision = "";
     const isCurrent = p.id === current;
     const cls = "palette-row" + (i === paletteSel ? " sel" : "") + (isCurrent ? " current" : "");
     return '<div class="' + cls + '" role="button" tabindex="' + (i === paletteSel ? "0" : "-1") + '"' +
@@ -399,7 +376,6 @@ async function finishProjectSwitch() {
   if (lockedId) clearLock(true);
   closePalette();
   suppressFollowOnce = true;
-  commander.held = false;
   if (booting) await poll(true);
   else await boot();
 }
@@ -420,7 +396,7 @@ async function openDemo() {
   }
 }
 async function openOtherDir() {
-  const path = await callDesk("pick_folder");
+  const path = await callHost("pick_folder");
   if (!path) {
     if (!desktopUI) showToast("在桌面版里可以打开新目录");
     return;
@@ -492,10 +468,12 @@ function closeScreenPop() {
   if (returnFocus) focusButton("screen-pill");
 }
 async function copyAddress() {
-  let url = runtime ? runtime.url : location.href;
-  const fromDesk = await callDesk("copy_url");
-  if (fromDesk) url = fromDesk;
-  await copyText(url || location.href);
+  const url = (runtime ? runtime.url : location.href) || location.href;
+  const copied = await callHost("copyText", url);
+  if (copied === null && !await copyText(url)) {
+    showToast("复制失败，请重试");
+    return;
+  }
   const btn = $("pop-copy");
   btn.textContent = "已复制 ✓";
   setTimeout(() => { btn.textContent = "复制地址"; }, 1500);
@@ -529,11 +507,11 @@ function chooseClose(choice) {
   const remember = !!$("close-remember").checked;
   $("close-dialog").hidden = true;
   trapFocus($("close-dialog"));
-  callDesk("close_choice", choice, remember);
+  callHost("close_choice", choice, remember);
 }
 function askQuit(n, sessions) {
   const count = Math.max(0, parseInt(n, 10) || 0);
-  const live = sessions ?? Object.values(commander.summary?.sessions || {}).filter(session => session.alive).length;
+  const live = Math.max(0, parseInt(sessions, 10) || 0);
   $("quit-tray").hidden = !live;
   $("quit-desc").textContent = live && count
     ? "当前有 " + count + " 项后台任务在跑，且 " + live + " 个项目里还有活跃的 Claude 会话。退出后，后台派出的 agent 会继续完成，内置 Claude 会话会优雅结束（下次可用「继续上次对话」接上）。"

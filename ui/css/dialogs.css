@@ -180,12 +180,12 @@
 .glass{background:var(--glass);box-shadow:var(--glass-cut)}
 /* 看板外层 .lanes 不模糊：每条泳道自己有 --work-blur，外层再模糊一遍等于同一块区域合成两次。 */
 .topbar,.flow-wrap,.events-panel,.char-bay{backdrop-filter:var(--glass-blur)}
-.popover,.dialog-card,.palette-card,#history-dialog,#settings-dialog,#commander-restart-dialog{
+.popover,.dialog-card,.palette-card,#history-dialog,#settings-dialog{
   background:var(--glass-float);border-color:var(--glass-float-line);
   box-shadow:var(--shadow-2);backdrop-filter:var(--glass-float-blur);
 }
 /* 8 个工作层与浮层交替使用模糊预算。 */
-:root:has(.popover:not([hidden]),.dialog-layer:not([hidden]),.state-layer:not([hidden]),.palette-layer:not([hidden]),#history-dialog[open],#settings-dialog[open],#commander-restart-dialog[open]){
+:root:has(.popover:not([hidden]),.dialog-layer:not([hidden]),.state-layer:not([hidden]),.palette-layer:not([hidden]),#history-dialog[open],#settings-dialog[open]){
   --glass-blur:none;
 }
 :root[data-glass="lite"]{

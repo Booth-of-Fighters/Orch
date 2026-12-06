@@ -1,6 +1,6 @@
 """桌面版后端接口的验收测试（python -m unittest tests.test_desktop_core -v）。
 
-规范：plans/2026-11-29-desktop-final.md §3。只用标准库，不需要 pywebview。
+规范：plans/2026-12-06-v07-spec.md §7。只用标准库，不需要浏览器或 Electron。
 """
 from __future__ import annotations
 
@@ -267,7 +267,7 @@ class ServerTest(TempAppDir):
 
     def test_post_requires_header(self):
         for path in ("/api/projects/switch", "/api/projects/init", "/api/projects/remove",
-                     "/api/projects/pin", "/api/window/focus", "/api/window/mode"):
+                     "/api/projects/pin"):
             r = urllib.request.Request(self.base_url + path, data=b"{}", method="POST",
                                        headers={"Content-Type": "application/json"})
             with self.assertRaises(urllib.error.HTTPError, msg=path) as cm:
@@ -284,19 +284,12 @@ class ServerTest(TempAppDir):
         self.assertEqual(self.req("GET", "/api/file?path=plans/x.md")[0], 404)  # A 里没有
         self.assertEqual(self.req("GET", f"/api/file?project={id_b}&path=../projA/agents.toml")[0], 403)
 
-    def test_window_api_web_mode(self):
-        self.assertEqual(self.req("POST", "/api/window/focus", {})[0], 409)
-        self.assertEqual(self.req("POST", "/api/window/mode", {"pinned": True})[0], 409)
-
-    def test_window_api_desktop_mode(self):
-        calls = []
+    def test_window_api_removed(self):
+        # 0.7 起窗口控制走 Electron 主进程，旧 HTTP 接口必须消失。
+        self.assertEqual(self.req("POST", "/api/window/focus", {})[0], 404)
+        self.assertEqual(self.req("POST", "/api/window/mode", {"pinned": True})[0], 404)
         self.state.mode = "desktop"
-        self.state.hooks["focus"] = lambda path, run_id: calls.append((path, run_id))
-        self.state.hooks["mode"] = lambda d: {"pinned": bool(d.get("pinned"))}
-        code, j = self.req("POST", "/api/window/focus", {"run_id": "r1"})
-        self.assertEqual((code, j["ok"]), (200, True))
-        self.assertEqual(calls, [(None, "r1")])
-        self.assertEqual(self.req("POST", "/api/window/mode", {"pinned": True})[1], {"pinned": True})
+        self.assertEqual(self.req("POST", "/api/window/focus", {"run_id": "r1"})[0], 404)
         self.assertEqual(self.req("GET", "/api/runtime")[1]["mode"], "desktop")
 
     def test_shutdown_desktop_refuses(self):

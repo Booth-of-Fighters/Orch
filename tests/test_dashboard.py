@@ -19,7 +19,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import orch  # noqa: E402
+from _ui import ui_source  # noqa: E402
 
 AGENTS_TOML = """\
 [settings]
@@ -230,7 +232,7 @@ class TestServer(Base):
 
 
 class TestDashboardHtml(unittest.TestCase):
-    html = orch.DASHBOARD_HTML
+    html = ui_source()
 
     def test_offline(self):
         self.assertIsNone(re.search(r"https?://", self.html), "看板不能引用任何外链")

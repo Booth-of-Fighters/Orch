@@ -183,10 +183,30 @@ async function req(path, opts) {
   try { data = await res.json(); } catch (e) { data = null; }
   return {ok: res.ok, status: res.status, data};
 }
-async function callDesk(name, ...args) {
-  const api = window.pywebview && window.pywebview.api;
-  if (!api || typeof api[name] !== "function") return null;
-  try { return await api[name](...args); } catch (e) { return null; }
+async function callHost(name, ...args) {
+  const api = window.orchHost;
+  if (!api || typeof api !== "object") return null;
+  try {
+    if (name === "quit") {
+      return typeof api.call === "function" ? await api.call("app.quit", {}) : null;
+    }
+    if (name === "close_choice") {
+      return typeof api.call === "function"
+        ? await api.call("app.close_choice", {choice: args[0], remember: !!args[1]})
+        : null;
+    }
+    const method = {
+      pick_folder:"pickFolder", open_file:"openFile", open_in_browser:"openExternal",
+      toggle_pin:"setPinned", copy_url:"copyText", copyText:"copyText", reveal:"reveal"
+    }[name];
+    const fn = method && api[method];
+    if (typeof fn !== "function") return null;
+    const value = await fn.apply(api, args);
+    // shell.openPath 成功时返回空串，失败时返回错误文本；统一成布尔值给页面。
+    if (name === "open_file" || name === "reveal") return value === "";
+    if (name === "open_in_browser") return true;
+    return value;
+  } catch (e) { return null; }
 }
 function folderName(path) {
   const parts = String(path || "").replace(/[\\/]+$/, "").split(/[\\/]/);
@@ -421,7 +441,7 @@ function tickClock() {
   document.querySelectorAll("[data-live]").forEach(el => {
     if (el.dataset.live) el.textContent = fmtDur(el.dataset.live);
   });
-  tickCommander();
+  tickCharacters();
   tickInstallCenter();
   updateBuoys();
   paintNodeStatus();          // 节点里的「做了多久」每秒跟着走
@@ -853,11 +873,11 @@ function bindShellUI() {
   $("first-run-selftest").onclick = startSelftest;
   $("first-run-copy").onclick = () => copyCommand('cd /d "' + state.projectPath + '" && claude');
   $("first-run-reveal").onclick = async () => {
-    if (!await callDesk("reveal", state.projectPath)) showToast("打开项目目录失败，请确认目录仍存在");
+    if (!await callHost("reveal", state.projectPath)) showToast("打开项目目录失败，请确认目录仍存在");
   };
   $("first-run-config").onclick = async () => {
     const path = state.projectPath.replace(/[\\/]+$/, "") + "\\agents.toml";
-    if (!await callDesk("open_file", path)) showToast("打开 agents.toml 失败，请确认文件仍存在");
+    if (!await callHost("open_file", path)) showToast("打开 agents.toml 失败，请确认文件仍存在");
   };
   $("palette-open").onclick = openOtherDir;
   $("palette-clean").onclick = cleanInvalid;
@@ -883,26 +903,21 @@ function bindShellUI() {
   $("palette").onclick = ev => {
     if (ev.target === $("palette")) closePalette();
   };
-  $("screen-pill").onclick = async () => {
-    if (!runtime) return;
-    if (desktopUI) {
-      if (popOpen) { closeScreenPop(); return; }
-      openScreenPop();
-      return;
-    }
-    if (runtime.mode !== "desktop") return;
-    const r = await req("/api/window/focus", {method: "POST", body: {}});
-    if (r.ok) showToast("正在唤回桌面窗口");
-    else showToast("桌面主机没有响应，请确认 orch 桌面版还在运行");
+  $("screen-pill").onclick = () => {
+    if (!runtime || !desktopUI) return;
+    if (popOpen) closeScreenPop();
+    else openScreenPop();
   };
   $("pop-open").onclick = async () => {
-    const ok = await callDesk("open_in_browser");
-    if (ok == null) window.open(runtime ? runtime.url : location.href, "_blank");
+    const url = runtime ? runtime.url : location.href;
+    const ok = await callHost("open_in_browser", url);
+    if (ok == null) window.open(url, "_blank");
     closeScreenPop();
   };
   $("pop-copy").onclick = copyAddress;
   $("pin-btn").onclick = async () => {
-    const pinned = await callDesk("toggle_pin");
+    const next = !$("pin-btn").classList.contains("on");
+    const pinned = await callHost("toggle_pin", next);
     if (pinned != null) setPin(!!pinned);
   };
   $("follow-lock").onclick = () => lockTo(followPrevId);
@@ -945,11 +960,11 @@ function bindShellUI() {
   $("close-tray").onclick = () => chooseClose("tray");
   $("close-quit").onclick = () => chooseClose("quit");
   $("close-cancel").onclick = () => setLayerHidden($("close-dialog"), true);
-  $("quit-yes").onclick = () => { setLayerHidden($("quit-dialog"), true); callDesk("quit"); };
+  $("quit-yes").onclick = () => { setLayerHidden($("quit-dialog"), true); callHost("quit"); };
   $("quit-no").onclick = () => setLayerHidden($("quit-dialog"), true);
   $("quit-tray").onclick = () => {
     setLayerHidden($("quit-dialog"), true);
-    callDesk("close_choice", "tray", false);
+    callHost("close_choice", "tray", false);
   };
   for (const id of ["init-card", "close-dialog", "quit-dialog"]) {
     $(id).addEventListener("click", ev => {
@@ -995,14 +1010,6 @@ function bindShellUI() {
     if (!$("doctor-detail").inert && !$("doctor-bar").contains(ev.target) &&
         !ev.target.closest(".bay-actions")) setDoctorDetail(false);
   });
-  if (!desktopUI) {
-    window.addEventListener("pywebviewready", () => {
-      if (desktopUI) return;
-      desktopUI = true;
-      applyRuntime();
-      boot();
-    }, {once: true});
-  }
 }
 
 
@@ -1041,18 +1048,7 @@ function apply(data, activitySwitched) {
   state = {project:data.project || "", projectId:data.project_id || "", projectPath:data.project_path || "",
            agents:data.agents || [], runs:data.runs || [], workflow:data.workflow || null,
            threads:data.threads || null, characters:data.characters || {}, roles:data.roles || null};
-  const waiting = Object.entries(data.console?.sessions || {})
-    .filter(([, session]) => session.state === "awaiting_approval").map(([id]) => id).sort().join(",");
-  const decisionsChanged = waiting !== commander.waiting;
-  commander.waiting = waiting;
-  commander.summary = data.console || null;
-  // follow_activity 可能先更新项目，再发布切换记录。保护不依赖该记录的到达顺序。
-  const mayFollow = activitySwitched || (desktopUI && projectChanged && !suppressFollowOnce);
-  syncCommanderProject(commanderProject(), mayFollow);
-  const session = commanderSession(commander.project?.id);
-  if (!commanderIsOpen() && session) setCommanderState(session.state || null);
-  if (paletteOpen && decisionsChanged) renderPalette();
-  scheduleCommanderPoll();
+  syncCommanderProject(commanderProject());
   if (sel && !curRun()) closeDrawer();
   renderTop();
   renderLanes();
@@ -1065,7 +1061,7 @@ function apply(data, activitySwitched) {
   renderFlow();
   renderBroadcast();
   $("install-menu-item").hidden = false;
-  if (!commanderWindow) updateTabTitle();
+  updateTabTitle();
   if (moreMenuOpen && historyMenuScope?.id !== historyScope()?.id) readHistory();
   if (sel) {
     renderDrawerHead();
@@ -1186,27 +1182,8 @@ async function boot() {
 }
 async function start() {
   desktopUI = detectDesktop();
-  if (!desktopUI) {
-    await new Promise(resolve => {
-      let done = false;
-      const finish = () => { if (!done) { done = true; resolve(); } };
-      window.addEventListener("pywebviewready", () => { desktopUI = true; finish(); }, {once: true});
-      setTimeout(finish, 180);
-    });
-  }
-  desktopUI = desktopUI || detectDesktop();
   clientHeader();
   bindShellUI();
-  let watch = setInterval(() => {
-    if (desktopUI) { clearInterval(watch); return; }
-    if (detectDesktop()) {
-      desktopUI = true;
-      clearInterval(watch);
-      applyRuntime();
-      boot();
-    }
-  }, 100);
-  setTimeout(() => clearInterval(watch), 4000);
   await boot();
   setInterval(() => { if (!runtime) boot(); else poll(); }, 1500);
   setInterval(refreshRuntime, 4000);

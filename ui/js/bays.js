@@ -121,12 +121,14 @@ function tickCharacters() {
     line = line.replace("{elapsed}", elapsed);
     if (bay.status.textContent !== status) bay.status.textContent = status;
     if (bay.bubble.textContent !== line) bay.bubble.textContent = line;
-    if (window.orchHarness?.desktop && !commanderWindow) paintHarnessCharacter(bay);
-    else if (bay.key === "claude") paintCommanderCharacter(bay);
+    if (window.orchHarness?.desktop) paintHarnessCharacter(bay);
     if (bay.helloUntil > Date.now()) bay.bubble.textContent = INSTALL_HELLO[bay.key];
     bay.badge.title = bay.name + "，" + bay.status.textContent;
     bay.badge.setAttribute("aria-label", bay.badge.title);
   }
+  const decision = $("proj-decision");
+  if (decision) decision.hidden = !["claude","gemini","chatgpt","deepseek"].some(agent =>
+    window.orchHarness?.signal([agent]) === "awaiting_approval");
   starfield.updateClusters();
 }
 
@@ -266,8 +268,8 @@ function renderCharacters(projectChanged) {
     const detailText = bay.view.detail && bay.view.detail !== CHAR_STATUS[pose] ? bay.view.detail : "";
     setCharacterText(bay.detail, detailText);
     setCharacterText(bay.task, bay.view.title);
-    if ((!window.orchHarness?.desktop || commanderWindow) &&
-        bay.key !== "claude" && (!bay.portraitToken || pose !== was)) showPortrait(bay, pose);
+    if (!window.orchHarness?.desktop &&
+        (!bay.portraitToken || pose !== was)) showPortrait(bay, pose);
     if (projectChanged || pose !== was) {
       clearTimeout(bay.celebration);
       bay.el.classList.remove("is-celebrating");

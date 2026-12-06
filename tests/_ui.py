@@ -1,9 +1,8 @@
 """界面源码读取助手（规范：plans/2026-12-06-v07-spec.md §7.1）。
 
-0.7 把 dashboard.html 拆成 ui/ 下的多个文件。静态测试统一用 ui_source() 取界面源码：
+0.7 把看板拆成 ui/ 下的多个文件。静态测试统一用 ui_source() 取界面源码：
 按 ui/index.html 里 <link rel="stylesheet"> 和 <script src> 的出现顺序，把 CSS 包进 <style>、JS 包进 <script>
 拼回一整段文本，所以原来针对单文件写的正则（例如 <style[^>]*>(.*?)</style>）照样能用。
-还没拆分时返回 dashboard.html 本身。
 """
 from __future__ import annotations
 
@@ -20,8 +19,6 @@ _ASSET = re.compile(r'<link\b[^>]*\bhref="(?:/ui/)?([^"]+\.css)"[^>]*>|<script\b
 @lru_cache(maxsize=1)
 def ui_source() -> str:
     index = UI / "index.html"
-    if not index.is_file():
-        return (ROOT / "dashboard.html").read_text(encoding="utf-8")
     html = index.read_text(encoding="utf-8")
 
     def inline(match: re.Match) -> str:

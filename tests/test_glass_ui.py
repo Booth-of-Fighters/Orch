@@ -88,11 +88,5 @@ class HistoryUiTest(unittest.TestCase):
             self.assertIn(s, HTML, s)
 
 
-class DesktopDefaultTest(unittest.TestCase):
-    def test_default_window(self):
-        src = (ROOT / "desktop.py").read_text(encoding="utf-8")
-        self.assertRegex(src, r"DEFAULT_W\s*,\s*DEFAULT_H\s*=\s*1440\s*,\s*880")
-
-
 if __name__ == "__main__":
     unittest.main()

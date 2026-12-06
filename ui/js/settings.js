@@ -1,24 +1,9 @@
 "use strict";
-function setCommanderWidth(value) {
-  commander.width = clamp(Math.round(Number(value) || 420), 360, 640);
-  document.documentElement.style.setProperty("--commander-width", commander.width + "px");
-  $("commander-resize").setAttribute("aria-valuenow", String(commander.width));
-}
-
 let settingsWrite = Promise.resolve(), settingsRevision = 0;
 let themeTransition = null, themeChoice = "twilight";
 
 function cssValue(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-}
-function terminalTheme() {
-  const theme = {background:cssValue("--reading-bg"),cursorAccent:cssValue("--reading-bg")};
-  const colors = {
-    foreground:"fg", cursor:"cursor", selectionBackground:"select", black:"black", red:"red",
-    green:"green", yellow:"yellow", blue:"blue", magenta:"magenta", cyan:"cyan", white:"fg"
-  };
-  for (const [key, value] of Object.entries(colors)) theme[key] = cssValue("--term-" + value);
-  return theme;
 }
 function setTheme(next, origin) {
   if (!["twilight","lumen"].includes(next)) return;
@@ -34,7 +19,6 @@ function setTheme(next, origin) {
     button.textContent = next === "lumen" ? "☾" : "☼";
     button.title = next === "lumen" ? "切换至暮色星穹（暗色）" : "切换至晨曦星穹（亮色）";
     button.setAttribute("aria-label", button.title);
-    if (commander.term) commander.term.options.theme = terminalTheme();
     starfield.recolor();
   };
   if (!origin || document.hidden) { applyTheme(); return; }
@@ -85,7 +69,6 @@ async function readCommanderSettings() {
   if (!response.ok || !response.data) throw new Error("settings");
   if (revision !== settingsRevision) return commander.settings;
   commander.settings = {...commanderDefaultSettings, ...response.data};
-  setCommanderWidth(commander.settings.console_width);
   setTheme(commander.settings.theme);
   starfield.setMode(commander.settings.starfield);
   applyVram(commander.settings.vram);
@@ -112,12 +95,12 @@ async function openSettings() {
     const settings = await readCommanderSettings();
     for (const key of Object.keys(commanderDefaultSettings)) {
       const field = form.elements.namedItem(key);
+      if (!field) continue;
       if (field.type === "checkbox") field.checked = settings[key];
       else field.value = settings[key];
     }
     $("auto-model-off").toggleAttribute("data-collapsed", settings.auto_model);
     $("auto-model-off").inert = settings.auto_model;
-    $("settings-width").value = commander.width + " px";
     if (typeof showSettingsPage === "function") showSettingsPage("general");
     if (!dialog.open) dialog.showModal();
   } catch (e) {
@@ -133,6 +116,7 @@ async function submitSettings(event) {
   const changes = {};
   for (const key of Object.keys(commanderDefaultSettings)) {
     const field = form.elements.namedItem(key);
+    if (!field) continue;
     const value = field.type === "checkbox" ? field.checked : field.type === "range" ? Number(field.value) : field.value;
     if (value !== commander.settings[key]) changes[key] = value;
   }
@@ -140,7 +124,6 @@ async function submitSettings(event) {
   $("settings-error").hidden = true;
   try {
     await saveCommanderSettings(changes);
-    if ("console_width" in changes) setCommanderWidth(changes.console_width);
     $("settings-dialog").close();
     if ("theme" in changes) {
       const button = $("theme-toggle").getBoundingClientRect();
@@ -157,17 +140,5 @@ async function submitSettings(event) {
   } finally {
     save.disabled = false;
   }
-}
-
-function saveCommanderWidth() {
-  const width = commander.width;
-  commander.widthSave = commander.widthSave.then(async () => {
-    if (width === commander.width && width !== commander.settings.console_width) {
-      await saveCommanderSettings({console_width:width});
-    }
-  }).catch(() => {
-    if (commander.width === width) setCommanderWidth(commander.settings.console_width);
-    showToast("保存指挥席宽度失败，请重试");
-  });
 }
 
