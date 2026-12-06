@@ -137,6 +137,8 @@ button[hidden]{display:none}
 .n-name{fill:var(--text);font-family:var(--font-ui);font-size:16px;font-weight:500}
 .n-role{fill:var(--muted);font-family:var(--font-ui);font-size:11px}
 .col-cap{fill:var(--muted);font-family:var(--font-ui);font-size:11px;letter-spacing:.04em}
+.n-role.n-live{fill:var(--text)}
+.node.has-run{cursor:pointer}
 .node.busy{animation:nodeBreath 2.4s ease-in-out infinite}
 .edge-line{fill:none;stroke:var(--line-2);stroke-width:1.4;stroke-dasharray:4 6}
 .edge.need .edge-line{stroke:var(--line-2)}
@@ -4023,7 +4025,7 @@ function edgeKey(e) {
   if (e.baseline) return "base@" + e.to;
   return (e.id || "edge") + "@" + (e.run_id || "");
 }
-// 线上的标签只写「做什么 · 多久」，任务标题放进悬停提示：标签短了才能各自贴在自己那段线上，不叠在一起。
+// 「做什么 · 多久」
 function buoyText(e) {
   const fallback = e.run_id ? runById(e.run_id) : null;
   const started = e.started || (fallback && fallback.started);
@@ -4031,29 +4033,38 @@ function buoyText(e) {
   const took = fmtDur(started, e.recent ? ended : null);
   return e.label + (took && took !== "-" ? " · " + took : "");
 }
-function buoyTip(e) {
+// 每个成员手上的事写在它自己的节点里，不放在线上：几条线并排走同一段时，线上的标签分不清是谁的，也没有地方摆。
+// 一个成员同时有「正在做的」和「刚结束的」，先显示正在做的。
+let flowLive = new Map();
+function liveByNode(wf, edges) {
+  const out = new Map();
+  for (const e of edges) {
+    if (!(e.active || e.recent) || e.need) continue;
+    const key = e.from === wf.commander ? e.to : e.from;       // 这条线属于哪个成员
+    if (key === "user" || key === wf.commander) continue;
+    const had = out.get(key);
+    if (!had || (e.active && !had.active)) out.set(key, e);
+  }
+  return out;
+}
+function liveText(e) {
   const fallback = e.run_id ? runById(e.run_id) : null;
   const title = e.title || (fallback && fallback.title) || "";
-  return e.label + (title ? " · " + title : "");
+  return buoyText(e) + (title ? " · " + title : "");
 }
-// 给标签在它自己的线上找一个不压节点、不压别的标签的位置：从中点开始，向两头找。
-function buoyAnchor(path, len, w, lane) {
-  const hit = (box, q, gap) => box.x < q.x + q.w + gap && q.x < box.x + box.w + gap &&
-    box.y < q.y + q.h + gap && q.y < box.y + box.h + gap;
-  const taken = buoyRefs.map(b => ({x:b.x, y:b.y, w:b.w, h:22}));
-  const fractions = [0.5];
-  for (let step = 0.04; step <= 0.4; step += 0.04) fractions.push(0.5 - step, 0.5 + step);
-  for (const f of fractions) {
-    const at = len * f, raw = path.getPointAtLength(at), ahead = path.getPointAtLength(Math.min(len, at + 2));
-    // 横着走的那段，标签按通道的中线摆（减掉车道偏移）：外侧车道离节点只有几个单位，按线本身摆会压到节点
-    const flat = Math.abs(ahead.y - raw.y) < Math.abs(ahead.x - raw.x);
-    const pt = {x: raw.x, y: flat ? raw.y - (lane || 0) : raw.y};
-    const box = {x: clamp(pt.x - w / 2, 6, Math.max(6, 1194 - w)), y: pt.y - 11, w, h: 22};
-    if (box.y < flowView.top + 2 || box.y + 22 > flowView.bottom - 2) continue;
-    if (flowNodeBoxes.some(q => hit(box, q, 3)) || taken.some(q => hit(box, q, 4))) continue;
-    return pt;
+function paintNodeStatus() {
+  for (const [key, g] of nodeRefs) {
+    const role = g.querySelector(".n-role");
+    if (!role) continue;
+    const e = flowLive.get(key);
+    const text = e ? fitText(liveText(e), 12, 200) : role.dataset.role;
+    if (role.textContent !== text) role.textContent = text;
+    role.classList.toggle("n-live", !!e);
+    g.classList.toggle("has-run", !!(e && e.run_id));
+    g.dataset.run = e && e.run_id ? e.run_id : "";
+    const tip = g.querySelector("title");
+    if (tip) tip.textContent = e ? liveText(e) : g.dataset.tip;
   }
-  return path.getPointAtLength(len / 2);
 }
 function buildFlow(wf, edges) {
   const pos = layoutNodes(wf.nodes || [], wf.commander, wf.roles);
@@ -4104,7 +4115,7 @@ function buildFlow(wf, edges) {
       '<rect x="' + (p.x - 120) + '" y="' + (p.y - 30) + '" width="240" height="60" rx="30"/>' +
       '<circle cx="' + (p.x - 104) + '" cy="' + p.y + '" r="5" fill="' + n.color + '"/>' +
       '<text class="n-name" x="' + (p.x - 86) + '" y="' + (p.y - 2) + '">' + esc(nameText) + '</text>' +
-      '<text class="n-role" x="' + (p.x - 86) + '" y="' + (p.y + 17) + '">' + esc(roleText) + '</text></g>';
+      '<text class="n-role" data-role="' + esc(roleText) + '" x="' + (p.x - 86) + '" y="' + (p.y + 17) + '">' + esc(roleText) + '</text></g>';
   }
   flowGrid.captions.forEach((text, i) => {
     svg += '<text class="col-cap" x="' + flowGrid.cols[i] + '" y="' + flowGrid.capYs[i] + '" text-anchor="middle">' + esc(text) + '</text>';
@@ -4114,6 +4125,8 @@ function buildFlow(wf, edges) {
 
   flowEl.querySelectorAll(".node").forEach(g => {
     nodeRefs.set(g.dataset.key, g);
+    g.dataset.tip = g.querySelector("title").textContent;
+    g.addEventListener("click", () => { if (g.dataset.run) openRun(g.dataset.run); });
     g.addEventListener("mouseenter", () => setHover(g.dataset.key));
     g.addEventListener("mouseleave", () => setHover(null));
   });
@@ -4137,10 +4150,9 @@ function buildFlow(wf, edges) {
         dotRefs.push({path, len, off:i / count, el:dot});
       }
     }
-    if (len > 0 && (e.active || e.recent)) {
-      addBuoy(e, path, len);
-    }
   });
+  flowLive = liveByNode(wf, edges);
+  paintNodeStatus();
   const need = edges.find(e => e.need);
   if (need && need.len > 0) {
     const g = flowEl.querySelector('[data-key="' + esc(need.key) + '"]');
@@ -4163,15 +4175,12 @@ function buildFlow(wf, edges) {
 function addBuoy(e, path, len) {
   const text = buoyText(e);
   const w = textWidth(text, 12) + 24;
-  const mid = buoyAnchor(path, len, w, e.lane);
+  const mid = path.getPointAtLength(len / 2);
   const x = clamp(mid.x - w / 2, 6, Math.max(6, 1194 - w));
   const y = mid.y - 11;
   const g = document.createElementNS(SVGNS, "g");
   g.setAttribute("class", "buoy");
   g.style.setProperty("--c", e.color);
-  const tip = document.createElementNS(SVGNS, "title");
-  tip.textContent = buoyTip(e);
-  g.appendChild(tip);
   const rect = document.createElementNS(SVGNS, "rect");
   rect.setAttribute("x", x); rect.setAttribute("y", y);
   rect.setAttribute("width", w); rect.setAttribute("height", "22");
@@ -4356,6 +4365,8 @@ function renderFlow() {
       if (fresh) b.edge = fresh;
     }
     updateBuoys();
+    flowLive = liveByNode(wf, edges);
+    paintNodeStatus();
     paintHighlight();
   }
 }
@@ -4454,6 +4465,7 @@ function tickClock() {
   tickCommander();
   tickInstallCenter();
   updateBuoys();
+  paintNodeStatus();          // 节点里的「做了多久」每秒跟着走
   if (sel) renderDrawerHead();
 }
 setInterval(tickClock, 1000);

@@ -60,22 +60,35 @@ class RoutingTest(unittest.TestCase):
         self.assertIn(": ys[0] - 30 - 12;", LAYOUT)
 
 
-class LabelTest(unittest.TestCase):
-    def test_labels_are_short_and_keep_the_title_as_a_tooltip(self):
-        text = HTML[HTML.index("function buoyText(e) {"):HTML.index("function buoyTip(e) {")]
-        self.assertFalse("title" in text)
-        self.assertIn("tip.textContent = buoyTip(e);", HTML)
+class StatusTest(unittest.TestCase):
+    """线上不放标签：每个成员手上的事写在它自己的节点里。"""
 
-    def test_labels_avoid_nodes_and_each_other(self):
-        anchor = HTML[HTML.index("function buoyAnchor("):HTML.index("function edgeKey(") if "function edgeKey(" in HTML[HTML.index("function buoyAnchor("):] else None]
-        self.assertIn("y: flat ? raw.y - (lane || 0) : raw.y", anchor)       # 横段上按通道中线摆
-        self.assertIn("flowNodeBoxes.some(q => hit(box, q, 3))", anchor)
-        self.assertIn("taken.some(q => hit(box, q, 4))", anchor)
+    def test_no_labels_are_put_on_the_lines(self):
+        build = HTML[HTML.index("function buildFlow(wf, edges) {"):HTML.index("function addBuoy(")]
+        self.assertFalse("addBuoy(e, path, len)" in build)
+        self.assertIn("flowLive = liveByNode(wf, edges);", build)
+
+    def test_status_belongs_to_the_member_and_prefers_running_work(self):
+        live = HTML[HTML.index("function liveByNode(wf, edges) {"):HTML.index("function liveText(e) {")]
+        self.assertIn("const key = e.from === wf.commander ? e.to : e.from;", live)
+        self.assertIn("if (!had || (e.active && !had.active)) out.set(key, e);", live)
+        self.assertIn('if (key === "user" || key === wf.commander) continue;', live)
+
+    def test_status_text_is_escaped_by_construction_and_fits_the_node(self):
+        paint = HTML[HTML.index("function paintNodeStatus() {"):HTML.index("function buildFlow(wf, edges) {")]
+        self.assertIn("fitText(liveText(e), 12, 200)", paint)
+        self.assertIn("role.textContent = text", paint)                   # 任务标题是别人写的，只当文字放
+        self.assertFalse("innerHTML" in paint)
+
+    def test_duration_keeps_ticking_and_node_opens_the_run(self):
+        tick = HTML[HTML.index("function tickClock() {"):HTML.index("function tickClock() {") + 900]
+        self.assertIn("paintNodeStatus();", tick)
+        self.assertIn('g.addEventListener("click", () => { if (g.dataset.run) openRun(g.dataset.run); });', HTML)
 
     def test_stats_live_inside_the_nodes(self):
         self.assertIn("statsMode && flowStats.has(n.key) ? flowStats.get(n.key) : n.role", HTML)
         render = HTML[HTML.index("function renderFlow() {"):HTML.index("function setHover(")]
-        self.assertFalse("edges.concat(statsEdges())" in render)          # 统计模式不再往线上堆标签
+        self.assertFalse("edges.concat(statsEdges())" in render)
 
 
 class StepsTest(unittest.TestCase):
