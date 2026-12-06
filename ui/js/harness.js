@@ -856,7 +856,8 @@
         s.read = null;
         s.tools.clear();
         activity(s, "ready");
-        if (event.is_error && event.text) append(s, {kind:"note", text:event.text, error:true});
+        if (event.subtype === "interrupted" || event.subtype === "cancelled") append(s, {kind:"note", text:"已打断"});
+        else if (event.is_error && event.text) append(s, {kind:"note", text:event.text, error:true});
         else if (live && !event.is_error) {
           s.doneUntil = Date.now() + 900;
           setTimeout(updateBays, 920);

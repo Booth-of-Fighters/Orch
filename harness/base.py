@@ -317,6 +317,9 @@ class Session:
         return self._kill(self._child.process)
 
     def _finish_turn(self, subtype, *, is_error=False, text="", duration_ms=None):
+        if self._interrupted and is_error:
+            # 用户主动打断的那一轮：CLI 会报 error_during_execution 之类，统一成「已打断」，不当错误显示
+            subtype, is_error, text = "interrupted", False, ""
         event = {"type": "result", "subtype": subtype, "text": text,
                  "is_error": is_error, "duration_ms": duration_ms}
         if self._child is not None and self._child.one_shot:
