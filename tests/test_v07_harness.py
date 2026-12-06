@@ -149,7 +149,9 @@ class TestClaudeDriver(unittest.TestCase):
             self.fakes.append(fake)
             return fake
 
-        s = ClaudeSession("p1", tempfile.gettempdir(), permission=permission, spawn=spawn)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        s = ClaudeSession("p1", folder.name, permission=permission, spawn=spawn)
         s.start(resume=False)
         end = time.time() + 5
         while s.state() == "starting" and time.time() < end:
@@ -275,6 +277,24 @@ class TestPool(unittest.TestCase):
         slept = self.pool.sweep(now=time.time() + 1801)
         self.assertEqual(slept, ["gemini"])
         self.assertTrue(self.made[0].stopped)
+
+    def test_pool_does_not_evict_pending_approval(self):
+        from harness.pool import SessionPool
+
+        state = {"v": "awaiting_approval"}
+
+        class Member(FakeSession):
+            def state(self):
+                return "exited" if self.stopped else state["v"]
+
+        pool = SessionPool(Member, max_live=1)
+        self.assertTrue(pool.send("one", "claude", "x"))
+        self.assertFalse(pool.send("two", "codex", "y"))
+        self.assertEqual(pool.sweep(now=time.time() + 1801), [])
+        self.assertIsNone(pool.session("two", "codex"))
+        state["v"] = "ready"
+        self.assertTrue(pool.send("two", "codex", "y"))
+        self.assertTrue(pool.session("one", "claude").stopped)
 
 
 if __name__ == "__main__":

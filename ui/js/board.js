@@ -250,20 +250,36 @@ function stepWidth(s) {
   const sec = a && b ? Math.max(0, (b - a) / 1000) : 0;
   return Math.round(Math.min(190, Math.max(92, 54 + 21 * Math.log2(1 + sec / 20))));
 }
-function applyBoardView() {
+let harnessBoardVisible = false;
+const harnessBoardToggle = $("harness-board-toggle");
+function setHarnessBoard(open) {
+  if (open === harnessBoardVisible) return;
+  const outgoing = open ? $(boardView === "tasks" ? "threads" : "lanes") : $("harness-board");
+  tabOut(outgoing, null, 180, "none");
+  harnessBoardVisible = open;
+  window.orchHarness.showBoard(open);
+  applyBoardView(true);
+  animateUI(open ? $("harness-board") : $(boardView === "tasks" ? "threads" : "lanes"),
+    [{opacity:0},{opacity:1}], 180, "--ease-move", 120);
+}
+function applyBoardView(harnessChanged = false) {
   const tasks = boardView === "tasks";
   const incoming = $(tasks ? "threads" : "lanes"), outgoing = $(tasks ? "lanes" : "threads");
-  const changed = incoming.hidden && !outgoing.hidden;
+  const changed = !harnessChanged && !harnessBoardVisible && incoming.hidden && !outgoing.hidden;
   if (changed) tabOut(outgoing);
-  $("lanes").hidden = tasks;
-  $("threads").hidden = !tasks;
+  $("lanes").hidden = tasks || harnessBoardVisible;
+  $("threads").hidden = !tasks || harnessBoardVisible;
+  $("harness-board").hidden = !harnessBoardVisible;
+  harnessBoardToggle.textContent = harnessBoardVisible ? "任务栏" : "对话栏";
+  harnessBoardToggle.title = harnessBoardVisible ? "换回任务泳道（Alt+H）" : "保持立绘不变，把任务泳道换成四栏对话（Alt+H）";
+  harnessBoardToggle.setAttribute("aria-pressed", String(harnessBoardVisible));
   document.querySelectorAll("#view-seg button").forEach(b => {
-    const on = b.dataset.view === boardView;
+    const on = !harnessBoardVisible && b.dataset.view === boardView;
     b.classList.toggle("on", on);
     b.setAttribute("aria-pressed", String(on));
   });
-  $("view-hint").textContent = tasks ? "一行一个任务，从派出到收货" : "";
-  if (tasks) renderThreads();
+  $("view-hint").textContent = !harnessBoardVisible && tasks ? "一行一个任务，从派出到收货" : "";
+  if (tasks && !harnessBoardVisible) renderThreads();
   moveSegment($("view-seg"));
   if (changed) tabIn(incoming);
 }
@@ -314,7 +330,21 @@ function renderThreads() {
   box.scrollTop = top;
 }
 document.querySelectorAll("#view-seg button").forEach(b => {
-  b.onclick = () => { boardView = b.dataset.view; lsSet("orch.boardView", boardView); applyBoardView(); };
+  b.onclick = () => {
+    boardView = b.dataset.view;
+    lsSet("orch.boardView", boardView);
+    if (harnessBoardVisible) setHarnessBoard(false);
+    else applyBoardView();
+  };
+});
+harnessBoardToggle.onclick = () => setHarnessBoard(!harnessBoardVisible);
+document.addEventListener("keydown", event => {
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat ||
+      event.key.toLowerCase() !== "h" || document.querySelector("dialog[open]") ||
+      !$("welcome").hidden || !$("state-card").hidden) return;
+  event.preventDefault();
+  if ($("harness-board").contains(document.activeElement)) harnessBoardToggle.focus();
+  setHarnessBoard(!harnessBoardVisible);
 });
 applyBoardView();
 

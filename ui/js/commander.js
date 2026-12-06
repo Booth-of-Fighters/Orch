@@ -93,6 +93,7 @@ function setCommanderProject(project) {
 }
 
 function syncCommanderProject(project, activity) {
+  if (!commanderWindow) window.orchHarness?.sync(project?.id || "");
   if (commander.handoff && project) {
     commander.held = commander.handoff.id !== project.id;
     setCommanderProject(commander.handoff);
@@ -243,7 +244,6 @@ function renderCommander() {
   const blocked = commanderBlocked();
   const open = commander.open && !blocked;
   paintCommanderVisibility(open);
-  $("commander-toggle").setAttribute("aria-expanded", String(open));
   $("commander-toggle").disabled = blocked;
   $("commander-resize").hidden = !desktop || commanderWindow;
   const projectName = project?.name || "未选择项目";
@@ -1017,13 +1017,10 @@ function bindCommander() {
     lsSet("orch.commanderDetachedProject", "null");
   }
   setCommanderWidth(commander.settings.console_width);
-  const toggle = async () => {
+  const toggle = () => {
     if (commanderBlocked()) return;
-    if (commander.detached) {
-      try {
-        await commanderApi("dock_console_window");
-      } catch (e) { showToast("收回主窗失败，请重试"); }
-    } else setCommanderOpen(!commander.open, true);
+    if (commander.open) setCommanderOpen(false);
+    window.orchHarness.focusCommander();
   };
   $("commander-toggle").onclick = toggle;
   $("commander-hide").onclick = () => setCommanderOpen(false);

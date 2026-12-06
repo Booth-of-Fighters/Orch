@@ -121,12 +121,39 @@ function tickCharacters() {
     line = line.replace("{elapsed}", elapsed);
     if (bay.status.textContent !== status) bay.status.textContent = status;
     if (bay.bubble.textContent !== line) bay.bubble.textContent = line;
-    if (bay.key === "claude") paintCommanderCharacter(bay);
+    if (window.orchHarness?.desktop && !commanderWindow) paintHarnessCharacter(bay);
+    else if (bay.key === "claude") paintCommanderCharacter(bay);
     if (bay.helloUntil > Date.now()) bay.bubble.textContent = INSTALL_HELLO[bay.key];
     bay.badge.title = bay.name + "，" + bay.status.textContent;
     bay.badge.setAttribute("aria-label", bay.badge.title);
   }
   starfield.updateClusters();
+}
+
+function paintHarnessCharacter(bay) {
+  const signal = window.orchHarness.signal(CHARACTERS[bay.key].agents);
+  const phase = {listening:"倾听中", responding:"回应中", awaiting_approval:"等你确认", done:"回复好了"}[signal];
+  const pose = signal === "done" ? "done" : signal === "responding" || signal === "awaiting_approval"
+    ? "working" : bay.view.state;
+  for (const node of [bay.el, bay.badge]) {
+    if (signal) node.dataset.console = signal;
+    else delete node.dataset.console;
+    node.dataset.state = pose;
+  }
+  bay.light.classList.toggle("is-working", pose === "working");
+  bay.indicator.textContent = signal === "awaiting_approval" ? "◆" : CHAR_GLYPH[pose];
+  if (phase) bay.status.textContent = phase;
+  if (signal === "awaiting_approval") bay.bubble.textContent = "这一步需要你点头放行。";
+  if (bay.harnessPose !== pose) {
+    bay.harnessPose = pose;
+    showPortrait(bay, pose);
+  }
+  if (signal === "done" && bay.harnessSignal !== "done" && !reduced && !document.hidden) {
+    clearTimeout(bay.celebration);
+    bay.el.classList.add("is-celebrating");
+    bay.celebration = setTimeout(() => bay.el.classList.remove("is-celebrating"), 420);
+  }
+  bay.harnessSignal = signal;
 }
 
 function paintBayInstallCopy(bay) {
@@ -239,7 +266,8 @@ function renderCharacters(projectChanged) {
     const detailText = bay.view.detail && bay.view.detail !== CHAR_STATUS[pose] ? bay.view.detail : "";
     setCharacterText(bay.detail, detailText);
     setCharacterText(bay.task, bay.view.title);
-    if (bay.key !== "claude" && (!bay.portraitToken || pose !== was)) showPortrait(bay, pose);
+    if ((!window.orchHarness?.desktop || commanderWindow) &&
+        bay.key !== "claude" && (!bay.portraitToken || pose !== was)) showPortrait(bay, pose);
     if (projectChanged || pose !== was) {
       clearTimeout(bay.celebration);
       bay.el.classList.remove("is-celebrating");

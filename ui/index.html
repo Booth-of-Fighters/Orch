@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/ui/css/bays.css">
 <link rel="stylesheet" href="/ui/css/cosmos.css">
 <link rel="stylesheet" href="/ui/css/motion.css">
+<link rel="stylesheet" href="/ui/css/harness.css">
 </head>
 <body>
 <div class="ambient" aria-hidden="true">
@@ -42,7 +43,7 @@
   </button>
   <span class="clock" id="clock">--:--:--</span>
   <button class="stage-toggle" id="stage-toggle" type="button" title="角色舞台（Alt+C）" aria-label="角色舞台" aria-pressed="true" aria-controls="character-deck"><span aria-hidden="true">◫</span> <span class="toggle-label">角色舞台</span></button>
-  <button id="commander-toggle" type="button" aria-expanded="false" aria-controls="commander-pane" title="打开或收起 Claude 指挥席（Ctrl+`）"><span class="commander-dot" aria-hidden="true"></span>指挥席</button>
+  <button id="commander-toggle" type="button" aria-controls="harness" title="前往总指挥对话（Ctrl+`）"><span class="commander-dot" aria-hidden="true"></span>指挥席</button>
   <button id="theme-toggle" type="button" title="切换至晨曦星穹（亮色）" aria-label="切换至晨曦星穹（亮色）">☼</button>
   <button class="more-toggle" id="more-toggle" type="button" aria-label="更多操作" aria-expanded="false" aria-controls="more-menu">⋯</button>
 </header>
@@ -232,6 +233,20 @@
   <svg id="flow" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid meet" role="img" aria-label="协作流转"></svg>
 </section>
 </div></div>
+<button type="button" id="harness-flow-compact" class="harness-flow-compact glass" aria-controls="flow-fold" aria-expanded="false">
+  <span>协作流转</span><span id="harness-flow-step">待命</span><span>展开</span>
+</button>
+
+<section id="harness" class="harness glass" aria-label="Harness 对话">
+  <div class="harness-nav">
+    <h2>对话对象</h2>
+    <div id="harness-people" class="harness-people" role="group" aria-label="对话对象"></div>
+  </div>
+  <p id="harness-readonly" class="harness-readonly" hidden>对话只能在桌面版里进行，这里只显示状态</p>
+  <p id="harness-feedback" class="harness-feedback" role="status" hidden></p>
+  <div id="harness-main" class="harness-main"></div>
+  <div id="harness-resize" class="harness-resize" role="separator" aria-label="调整对话区高度" aria-orientation="horizontal" aria-controls="harness" tabindex="0"></div>
+</section>
 
 <section class="first-run" id="first-run" aria-labelledby="first-run-title" hidden>
   <h2 id="first-run-title">指挥台已就位，来跑第一次试音 (ง •̀_•́)ง</h2>
@@ -263,11 +278,16 @@
       <div class="seg" id="view-seg" role="group" aria-label="看板怎么分组">
         <button type="button" data-view="agents">按成员</button><button type="button" data-view="tasks">按任务</button>
       </div>
+      <button type="button" id="harness-board-toggle" aria-controls="harness-board" aria-pressed="false" aria-keyshortcuts="Alt+H">对话栏</button>
       <span class="board-hint" id="view-hint"></span>
       <button type="button" class="board-action" id="accounts-open" aria-haspopup="dialog" aria-controls="accounts-dialog">账号与额度</button>
     </div>
     <div class="lanes" id="lanes"></div>
     <div class="threads glass" id="threads" hidden></div>
+    <div id="harness-board" class="harness-board" hidden>
+      <div id="harness-board-people" class="harness-people" role="group" aria-label="切换对话栏"></div>
+      <div id="harness-board-grid" class="harness-board-grid" aria-label="成员对话"></div>
+    </div>
   </div>
   <aside class="events-panel glass">
     <div class="panel-title">事件流</div>
@@ -493,6 +513,15 @@
   </div>
 </dialog>
 
+<dialog id="harness-permission-dialog" class="shatter-dialog" aria-labelledby="harness-permission-title" aria-describedby="harness-permission-copy">
+  <h2 id="harness-permission-title" class="card-title"></h2>
+  <p id="harness-permission-copy" class="card-desc">它在这个项目里改文件、跑命令都不再问你，直到你切回「逐条确认」。会话会重启并继续上次对话。</p>
+  <div class="settings-actions">
+    <button id="harness-permission-cancel" type="button" autofocus>取消</button>
+    <button id="harness-permission-confirm" class="btn-primary" type="button">给完全权限</button>
+  </div>
+</dialog>
+
 <div class="toast" id="undo-toast" hidden>
   <span id="undo-text" role="status"></span>
   <button id="history-undo" type="button">撤销</button>
@@ -501,6 +530,7 @@
 
 <script src="/ui/js/app.js"></script>
 <script src="/ui/js/commander.js"></script>
+<script src="/ui/js/harness.js"></script>
 <script src="/ui/js/settings.js"></script>
 <script src="/ui/js/board.js"></script>
 <script src="/ui/js/flow.js"></script>
