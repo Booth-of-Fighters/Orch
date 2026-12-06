@@ -19,7 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import orch  # noqa: E402
 
-HTML = (ROOT / "dashboard.html").read_text(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _ui import ui_source  # noqa: E402
+
+HTML = ui_source()
 SECRET = "sk-test-0123456789abcdefWXYZ"
 
 AGENTS_TOML = """\

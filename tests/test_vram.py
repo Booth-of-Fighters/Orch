@@ -13,7 +13,10 @@ sys.path.insert(0, str(ROOT))
 
 import desktop  # noqa: E402
 
-HTML = (ROOT / "dashboard.html").read_text(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _ui import ui_source  # noqa: E402
+
+HTML = ui_source()
 
 
 class StarfieldBackingTest(unittest.TestCase):

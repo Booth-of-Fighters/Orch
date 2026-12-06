@@ -62,7 +62,7 @@ class SettingsTest(ServerBase):
         code, j = self.get("/api/settings")
         self.assertEqual(code, 200)
         self.assertEqual(j["restore_last_project"], True)
-        self.assertEqual(j["launch_claude"], "chat")
+        self.assertEqual(j["launch_claude"], "harness")
         self.assertEqual(j["console_resume"], True)
         self.assertEqual(j["autostart_tray"], False)
         self.assertEqual(j["console_width"], 420)

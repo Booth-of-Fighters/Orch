@@ -61,6 +61,7 @@ hiddenimports = [
 # Keep the JS and managed Python.NET assemblies at their package-relative paths.
 datas = [
     (str(root / "dashboard.html"), "."),
+    (str(root / "ui"), "ui"),
     (str(version_file), "."),
     (str(root / "dsh-headless.patch.yml"), "."),
     (str(root / "skills"), "skills"),

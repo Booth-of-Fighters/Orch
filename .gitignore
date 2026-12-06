@@ -9,6 +9,8 @@ build/*.ico
 build/__pycache__/
 build/orch/
 dist/
+electron/node_modules/
+electron/dist/
 .tmp-test/
 .tmp-run/
 assets/characters/raw/

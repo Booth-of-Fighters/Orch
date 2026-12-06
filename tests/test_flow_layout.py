@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
-HTML = (Path(__file__).resolve().parent.parent / "dashboard.html").read_text(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _ui import ui_source  # noqa: E402
+
+HTML = ui_source()
 LAYOUT = HTML[HTML.index("function layoutNodes("):HTML.index("function roundedPath(")]
 ROUTING = HTML[HTML.index("function pathFor("):HTML.index("// 统计模式下每个节点第二行写的内容")]
 FLOW_JS = HTML[HTML.index("function layoutNodes("):HTML.index("function renderFlow()")]

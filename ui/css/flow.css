@@ -1,0 +1,75 @@
+/* ── 流转图 ─────────────────────────────────── */
+.flow-wrap{position:relative;flex:none;height:var(--flow-h);border:1px solid var(--glass-line);border-radius:var(--radius-lg);overflow:hidden}
+.flow-title{position:absolute;top:var(--space-2);left:var(--space-4);z-index:2;font-size:16px;font-weight:500;color:var(--text)}
+.flow-tools{position:absolute;top:8px;right:16px;z-index:3;display:flex;align-items:center;gap:8px}
+/* 流程进度：这一轮走到了哪一步。走过的变淡并打勾，当前一步用强调色，等你处理的用琥珀色。 */
+.flow-steps{position:absolute;top:9px;left:50%;transform:translateX(-50%);z-index:2;display:flex;align-items:center;gap:0;margin:0;padding:0;list-style:none;white-space:nowrap}
+.flow-steps li{display:flex;align-items:center;font-size:12px;line-height:22px;color:var(--faint)}
+.flow-steps li+li::before{content:"";width:22px;height:1px;margin:0 8px;background:var(--line-interactive);opacity:.7}
+.flow-steps li.is-done{color:var(--muted)}
+.flow-steps li.is-done::after{content:"✓";margin-left:3px;font-size:10px;color:var(--ok)}
+.flow-steps li.is-now{color:var(--accent)}
+.flow-steps li.is-wait{color:var(--warn)}
+.flow-steps li.is-bad{color:var(--bad)}
+.flow-steps li.is-now>span,.flow-steps li.is-wait>span,.flow-steps li.is-bad>span{padding:0 9px;border:1px solid currentColor;border-radius:999px}
+@media (max-width:1180px){.flow-steps{display:none}}
+.seg{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--panel)}
+.seg button{border:0;border-radius:0;background:transparent;color:var(--muted);font-size:11px;padding:3px 11px}
+.seg button.on{background:var(--card);color:var(--text)}
+#flow{display:block;width:100%;height:calc(100% - 40px);margin-top:40px}  /* 上方 40px 留给标题和「实时 / 统计 / 收起」，节点不被按钮压住 */
+.node{cursor:default}
+.node rect{fill:var(--card);stroke:var(--line);stroke-width:1}
+.node:hover rect{stroke:var(--line-2)}
+.node.busy rect,.node.hl rect{stroke:var(--c)}
+.node.hl rect{stroke-width:2}
+.n-name{fill:var(--text);font-family:var(--font-ui);font-size:16px;font-weight:500}
+.n-role{fill:var(--muted);font-family:var(--font-ui);font-size:11px}
+.col-cap{fill:var(--muted);font-family:var(--font-ui);font-size:11px;letter-spacing:.04em}
+.n-role.n-live{fill:var(--text)}
+.node.has-run{cursor:pointer}
+.node.busy{animation:nodeBreath 2.4s ease-in-out infinite}
+/* 五线谱：每条连线是一条五线谱，有任务时音符沿着谱线往任务的方向走。
+   五根线用同一条路径叠五层描出来：线、底、线、底、线，宽度依次是 4d+t、4d−t、2d+t、2d−t、t（线距 d=2.6，线粗 t=0.9）。 */
+.staff-l,.staff-g{fill:none;stroke-linecap:butt;stroke-linejoin:round}
+.staff-l{stroke:var(--line-interactive);opacity:.62}
+.staff-g{stroke:var(--reading-bg)}
+.staff-l.s1{stroke-width:11.3}.staff-g.g1{stroke-width:9.5}
+.staff-l.s2{stroke-width:6.1}.staff-g.g2{stroke-width:4.3}
+.staff-l.s3{stroke-width:.9}
+[data-theme="lumen"] .staff-g{stroke:#F3F1FB}                                         /* 浅色主题：谱纸是浅的 */
+.edge.flowing .staff-l{stroke:color-mix(in srgb,var(--c) 62%,var(--line-interactive));opacity:.9}
+.edge.hl .staff-l{stroke:var(--c);opacity:1}
+.note{color:var(--c)}
+.note{filter:drop-shadow(0 0 4px var(--c))}
+.note-track{fill:none;stroke:none}                                                     /* 音符走的路，本身不画 */
+.barline{fill:none;stroke:var(--c);stroke-width:.9}.barline.thick{stroke-width:2.8}    /* 终止线：音符到这里结束 */
+.note-shape ellipse,.note-shape polygon,.note-shape circle{fill:currentColor}                             /* 形状定义在 defs 里，<use> 引用时选择器只认 defs 里的原件，颜色靠 currentColor 传进去 */
+.note-shape path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round}
+.note-shape ellipse.hollow{fill:none;stroke:currentColor;stroke-width:1.5}             /* 二分音符、全音符：空心 */
+[data-theme="lumen"] .note{color:color-mix(in srgb,var(--c) 68%,#2A2450)}   /* 浅底上把音符压深一点 */
+[data-theme="lumen"] .note{filter:none}
+:root[data-vram="saver"] .note{filter:none}                                            /* 省显存：音符照走，不加辉光 */
+/* 交付：一页乐谱从交付的人飞到接收的人那里。纸是浅色的，边和纸上的音符用交付人的颜色。 */
+.flight{color:var(--c);pointer-events:none;filter:drop-shadow(0 0 6px var(--c))}
+.flight.bad{color:var(--bad)}                                                          /* 失败的回执 */
+.sheet-shape .paper{fill:#F6F3FC;stroke:currentColor;stroke-width:1.3;stroke-linejoin:round}
+.sheet-shape .fold,.sheet-shape .stem{fill:none;stroke:currentColor;stroke-width:1;stroke-linecap:round}
+.sheet-shape .rule{fill:none;stroke:#9A95B5;stroke-width:.6}
+.sheet-shape ellipse,.sheet-shape polygon{fill:currentColor}
+[data-theme="lumen"] .flight{color:color-mix(in srgb,var(--c) 68%,#2A2450);filter:drop-shadow(0 2px 4px rgba(42,36,80,.28))}
+[data-theme="lumen"] .flight.bad{color:var(--bad)}
+:root[data-vram="saver"] .flight{filter:none}
+.node.got rect{animation:nodeGot .8s ease-out}                                         /* 乐谱落到时，接收的人亮一下 */
+@keyframes nodeGot{0%{stroke:var(--c);stroke-width:4.5}100%{stroke-width:1}}
+.buoy{cursor:pointer}
+.buoy rect{fill:var(--card);stroke:color-mix(in srgb,var(--c) 55%,var(--line-2));stroke-width:1}
+.buoy:hover rect{stroke:var(--c)}
+.buoy text{fill:var(--text);font-family:var(--font-ui);font-size:11px}
+.stat-label{fill:var(--faint);font-family:var(--font-mono);font-size:11px;text-anchor:middle}
+.stat-card{pointer-events:none}
+.stat-card rect{fill:var(--card);stroke:var(--line);stroke-width:1}
+.stat-card text{fill:var(--muted);font-family:var(--font-mono);font-size:11px;font-variant-numeric:tabular-nums}
+.dotp{pointer-events:none}
+@keyframes nodeBreath{50%{opacity:.80}}
+@keyframes pulse{50%{opacity:.4}}
+

@@ -20,12 +20,15 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import copy
+import csv
 import datetime as dt
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -37,17 +40,18 @@ import time
 import uuid
 import webbrowser
 import zlib
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 if sys.version_info < (3, 11):
     sys.exit("orch 需要 Python 3.11 以上 (｡•́︿•̀｡)  当前版本: " + sys.version.split()[0])
 import tomllib  # noqa: E402
+import procs  # noqa: E402
 
 
 def resource_path(name: str) -> Path:
@@ -421,7 +425,7 @@ def project_id(path: str | Path) -> str:
 
 _SETTING_DEFAULTS = {
     "restore_last_project": True,
-    "launch_claude": "chat",
+    "launch_claude": "harness",
     "console_resume": True,
     "autostart_tray": False,
     "console_width": 420,
@@ -432,7 +436,7 @@ _SETTING_DEFAULTS = {
     "vram": "standard",
 }
 _SETTING_CHOICES = {
-    "launch_claude": ("chat", "embedded", "external", "manual"),      # chat：聊天界面；embedded：内置终端
+    "launch_claude": ("harness", "external", "manual"),
     "close_behavior": ("ask", "tray", "quit"),
     "theme": ("twilight", "lumen"),
     "starfield": ("dynamic", "static", "off"),
@@ -467,6 +471,8 @@ class AppState:
             data = {}
         if not isinstance(data, dict):
             data = {}
+        if data.get("launch_claude") in ("embedded", "chat"):
+            data["launch_claude"] = "harness"
         items = data.get("recent_projects")
         if not isinstance(items, list):
             items = []
@@ -673,20 +679,10 @@ def fmt_dur(rec: dict) -> str:
 
 
 def pid_alive(pid: int | None) -> bool:
-    if not pid:
+    if not pid or pid <= 0:
         return False
     if IS_WIN:
-        import ctypes
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not h:
-            # 5 = ERROR_ACCESS_DENIED：进程在，只是当前令牌（比如 Codex 沙箱）没权限查它。
-            # 当成「已退出」会把正在跑的任务误标成 lost。
-            return ctypes.get_last_error() == 5
-        code = ctypes.c_ulong()
-        ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
-        k32.CloseHandle(h)
-        return bool(ok) and code.value == 259  # STILL_ACTIVE
+        return procs.windows_pid_alive(int(pid))
     try:
         os.kill(int(pid), 0)
     except ProcessLookupError:
@@ -696,12 +692,20 @@ def pid_alive(pid: int | None) -> bool:
     return True
 
 
-def kill_tree(pid: int | None):
-    if not pid:
+def kill_tree(pid: int | None, job: procs.Job | None = None):
+    if job is not None:
+        try:
+            job.terminate()
+            return
+        except OSError:
+            pass
+    if not pid or pid <= 0:
         return
     if IS_WIN:
+        if procs.terminate_job(pid):
+            return
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                       capture_output=True, creationflags=CREATE_NO_WINDOW)
+                       capture_output=True, creationflags=CREATE_NO_WINDOW, shell=False)
         return
     try:
         os.killpg(int(pid), signal.SIGTERM)
@@ -717,9 +721,21 @@ def kill_tree(pid: int | None):
         pass
 
 
+def runtime_log(message: str) -> None:
+    line = f"{now_iso()} {message}\n"
+    sys.stderr.write(line)
+    try:
+        path = app_dir() / "logs" / "runtime.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as log:
+            log.write(line)
+    except OSError:
+        pass
+
+
 def git(root: Path, *args: str) -> str:
     try:
-        r = subprocess.run(["git", *args], cwd=root, capture_output=True)
+        r = subprocess.run(procs.resolve_command(["git", *args]), cwd=root, capture_output=True, shell=False)
     except FileNotFoundError:
         die("找不到 git，请先安装 git")
     if r.returncode != 0:
@@ -844,15 +860,27 @@ class Ctx:
         self.save_run(latest)
         return latest
 
-    def list_runs(self, limit: int | None = None) -> list[dict]:
-        if not self.runs.exists():
-            return []
+    def list_runs(self, limit: int | None = None, *, cache: dict | None = None) -> list[dict]:
         recs = []
+        seen = set()
         for p in self.runs.glob("*.json"):
+            seen.add(p)
             try:
-                recs.append(self.reconcile(json.loads(p.read_text(encoding="utf-8"))))
+                if cache is None:
+                    rec = json.loads(p.read_text(encoding="utf-8"))
+                else:
+                    mtime = p.stat().st_mtime_ns
+                    cached = cache.get(p)
+                    if cached is None or cached[0] != mtime:
+                        cached = (mtime, json.loads(p.read_text(encoding="utf-8")))
+                        cache[p] = cached
+                    rec = cached[1].copy()
+                recs.append(self.reconcile(rec))
             except Exception:
                 continue
+        if cache is not None:
+            for path in cache.keys() - seen:
+                del cache[path]
         recs.sort(key=lambda r: r.get("created", ""), reverse=True)
         return recs[:limit] if limit else recs
 
@@ -1203,7 +1231,13 @@ def chain_members(item: str) -> list[str]:
 
 def cli_block(ctx: Ctx, agent: str) -> str | None:
     cmd0 = str(ctx.agent(agent)["cmd"][0])
-    return None if shutil.which(cmd0) else f"未安装命令 {cmd0}"
+    try:
+        procs.resolve_command(procs.project_argv([cmd0], ctx.root))
+    except FileNotFoundError:
+        return f"未安装命令 {cmd0}"
+    except procs.UnresolvedShim:
+        return f"无法直接运行命令 {cmd0}"
+    return None
 
 
 def pick_agent(ctx: "Ctx", chain: list[str]) -> tuple[str | None, list[str], list[str]]:
@@ -1426,220 +1460,446 @@ def _escalate_dispatch(ctx: Ctx, rec: dict, agent: dict, prompt: str) -> str | N
     return new["id"]
 
 
-def execute(ctx: Ctx, rid: str, echo: bool) -> int:
-    rec = ctx.load_run(rid)
-    agent = ctx.agent(rec["agent"])
-    argv = apply_tier([str(c) for c in agent["cmd"]], rec.get("tier_args") or [])
-    cmd = argv.copy()
-    log_path = ctx.root / rec["log"]
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    lock = threading.Lock()
-    logf = open(log_path, "ab")
+def _claim_run(ctx: Ctx, rid: str) -> bool:
+    # A lost HTTP acknowledgement can leave both a worker and the runtime
+    # trying to start the same queued run.
+    with _file_lock(ctx.orch / "run-claim.lock"):
+        rec = ctx.load_run(rid)
+        if rec["status"] != "queued":
+            return False
+        owner = rec.get("worker_pid")
+        if owner != os.getpid() and pid_alive(owner):
+            return False
+        rec["worker_pid"] = os.getpid()
+        ctx.save_run(rec)
+        return True
 
-    def logw(b: bytes):
-        with lock:
-            logf.write(b)
-            logf.flush()
-            if echo:
+
+class _RunExecution:
+    """Shared preparation, logging and completion for both execution paths."""
+
+    def __init__(self, ctx: Ctx, rid: str, echo: bool, files: ExitStack):
+        self.ctx, self.rid, self.echo = ctx, rid, echo
+        self.files = files
+        self.flag = ctx.runs / f"{rid}.stop"
+        rec = self.rec = ctx.load_run(rid)
+        agent = self.agent = ctx.agent(rec["agent"])
+        self.argv = argv = apply_tier([str(c) for c in agent["cmd"]], rec.get("tier_args") or [])
+        self.cmd = cmd = argv.copy()
+        self.log_path = ctx.root / rec["log"]
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self._log_lock = threading.Lock()
+        self.log = files.enter_context(self.log_path.open("ab"))
+        self.out = None
+
+        prompt_rel = rec.get("prompt_file") or f".orch/runs/{rid}.prompt.md"
+        prompt_text = (ctx.root / prompt_rel).read_text(encoding="utf-8")
+        use_stdin = True
+        for i, c in enumerate(cmd):
+            if "{builtin_dsh_patch}" in c:
+                cmd[i] = c = c.replace("{builtin_dsh_patch}", str(resource_path("dsh-headless.patch.yml").resolve()))
+            if "{prompt_file}" in c or "{prompt}" in c:
+                use_stdin = False
+                cmd[i] = c.replace("{prompt_file}", prompt_rel).replace("{prompt}", prompt_text)
+
+        resolution = _resolved_tier(cmd) if rec.get("kind") == "dispatch" else {}
+
+        self.prompt_text, self.resolution = prompt_text, resolution
+        env = os.environ.copy()
+        env.update({k: str(v) for k, v in agent.get("env", {}).items()})
+        env["ORCH_RUN_ID"] = rid
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        kw: dict = dict(cwd=ctx.root, stdin=subprocess.PIPE if use_stdin else subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, env=env)
+
+        self.kw = kw
+
+    @property
+    def stopped(self) -> bool:
+        return self.flag.exists() or self.rec["status"] == "stopped"
+
+    def logw(self, line: bytes, to_out: bool = False):
+        with self._log_lock:
+            self.log.write(line)
+            self.log.flush()
+            if to_out and self.out is not None:
+                self.out.write(line)
+                self.out.flush()
+            if self.echo:
                 try:
-                    sys.stdout.buffer.write(b)
+                    sys.stdout.buffer.write(line)
                     sys.stdout.flush()
-                except Exception:
+                except (AttributeError, OSError, ValueError):
                     pass
 
-    def finish(status: str, code, **kw):
+    def started(self, pid: int) -> None:
+        rec = self.rec
+        rec.update(status="running", pid=pid, worker_pid=os.getpid(), started=now_iso(),
+                   cmd=" ".join(self.argv), **self.resolution)
+        self.ctx.save_run(rec)
+        self.logw(f"▶ [{rec['agent']}] {rec['title']}\n  cmd: {rec['cmd']}\n  {rec['started']}\n\n".encode())
+        if rec.get("out"):
+            path = self.ctx.root / rec["out"]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.out = self.files.enter_context(path.open("wb"))
+
+    def finish(self, status: str, code, **kw):
+        ctx, rid = self.ctx, self.rid
         latest = ctx.load_run(rid)
-        latest.update(status=status, exit_code=code, ended=now_iso(), **resolution, **kw)
+        if self.stopped:
+            status = "stopped"
+        latest.update(status=status, exit_code=code, ended=now_iso(), **self.resolution, **kw)
         if not latest.get("started"):
             latest["started"] = latest["ended"]
         try:
-            escalated_to = _escalate_dispatch(ctx, latest, agent, prompt_text)
+            escalated_to = _escalate_dispatch(ctx, latest, self.agent, self.prompt_text)
         except OSError as exc:
             escalated_to = None
             latest["warning"] = f"创建升档任务失败：{exc}"
         if escalated_to:
             latest["escalated_to"] = escalated_to
         ctx.save_run(latest)
-        logw(f"\n■ {status}  exit={code}  {latest['ended']}\n".encode())
-        logf.close()
+        self.logw(f"\n■ {status}  exit={code}  {latest['ended']}\n".encode())
         return latest
 
-    def follow_escalation(final: dict, code: int) -> int:
+    def follow_escalation(self, final: dict, code: int) -> tuple[int, str | None]:
         next_id = final.get("escalated_to")
         if not next_id:
-            return code
-        if echo:
-            print(f"\n↪ {rec['agent']} 自动升档  id={next_id}\n", flush=True)
-        return execute(ctx, next_id, echo)
+            return code, None
+        if self.echo:
+            print(f"\n↪ {self.rec['agent']} 自动升档  id={next_id}\n", flush=True)
+        return code, next_id
 
-    prompt_rel = rec.get("prompt_file") or f".orch/runs/{rid}.prompt.md"
-    prompt_text = (ctx.root / prompt_rel).read_text(encoding="utf-8")
-    use_stdin = True
-    for i, c in enumerate(cmd):
-        if "{builtin_dsh_patch}" in c:
-            cmd[i] = c = c.replace("{builtin_dsh_patch}", str(resource_path("dsh-headless.patch.yml").resolve()))
-        if "{prompt_file}" in c or "{prompt}" in c:
-            use_stdin = False
-            cmd[i] = c.replace("{prompt_file}", prompt_rel).replace("{prompt}", prompt_text)
+    def start_failed(self, exc: OSError) -> tuple[int, str | None]:
+        missing = isinstance(exc, FileNotFoundError)
+        code = 127 if missing else None
+        error = f"启动失败：{exc}，请先安装或修改 agents.toml" if missing else f"启动失败：{exc}"
+        final = self.finish("failed", code, error=error, worker_pid=os.getpid())
+        return self.follow_escalation(final, code or 1)
 
-    resolution = _resolved_tier(cmd) if rec.get("kind") == "dispatch" else {}
-    exe = shutil.which(cmd[0])
-    if not exe:
-        final = finish("failed", 127, error=f"找不到命令 {cmd[0]}，请先安装，或修改 agents.toml",
-                       worker_pid=os.getpid())
-        return follow_escalation(final, 127)
-    cmd[0] = exe
-
-    env = os.environ.copy()
-    env.update({k: str(v) for k, v in agent.get("env", {}).items()})
-    env["ORCH_RUN_ID"] = rid
-    env.setdefault("PYTHONIOENCODING", "utf-8")
-    kw: dict = dict(cwd=ctx.root, stdin=subprocess.PIPE if use_stdin else subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE, env=env)
-    if IS_WIN:
-        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
-        kw["start_new_session"] = True
-
-    try:
-        proc = subprocess.Popen(cmd, **kw)
-    except OSError as e:
-        final = finish("failed", None, error=f"启动失败：{e}", worker_pid=os.getpid())
-        return follow_escalation(final, 1)
-
-    rec = ctx.load_run(rid)
-    rec.update(status="running", pid=proc.pid, worker_pid=os.getpid(), started=now_iso(),
-               cmd=" ".join(argv), **resolution)
-    ctx.save_run(rec)
-    logw(f"▶ [{rec['agent']}] {rec['title']}\n  cmd: {rec['cmd']}\n  {rec['started']}\n\n".encode())
-
-    prompt = prompt_text.encode("utf-8")
-    out_f = None
-    if rec.get("out"):
-        op = ctx.root / rec["out"]
-        op.parent.mkdir(parents=True, exist_ok=True)
-        out_f = open(op, "wb")
-
-    def feed():
-        try:
-            proc.stdin.write(prompt)
-            proc.stdin.close()
-        except (BrokenPipeError, OSError, ValueError):
-            pass
-
-    def pump(stream, to_out: bool):
-        for line in iter(stream.readline, b""):
-            logw(line)
-            if to_out and out_f:
-                out_f.write(line)
-                out_f.flush()
-        stream.close()
-
-    threads = [threading.Thread(target=feed if use_stdin else (lambda: None), daemon=True),
-               threading.Thread(target=pump, args=(proc.stdout, True), daemon=True),
-               threading.Thread(target=pump, args=(proc.stderr, False), daemon=True)]
-    for t in threads:
-        t.start()
-
-    interrupted = False
-    try:
-        code = proc.wait()
-    except KeyboardInterrupt:
-        interrupted = True
-        kill_tree(proc.pid)
-        code = proc.wait()
-    for t in threads[1:]:
-        t.join(timeout=5)
-    if out_f:
-        out_f.close()
-
-    flag = ctx.runs / f"{rid}.stop"
-    if interrupted or flag.exists():
-        status = "stopped"
-    else:
-        status = "done" if code == 0 else "failed"
-
-    extra = {}
-    if rec.get("receipt") and status == "done":
-        rp = ctx.root / rec["receipt"]
-        if not rp.exists():
-            extra["warning"] = "agent 正常结束，但没有写回执"
+    def complete(self, code: int, interrupted: bool, submit) -> tuple[int, str | None]:
+        ctx, rid, echo = self.ctx, self.rid, self.echo
+        rec, agent = self.rec, self.agent
+        log_path, prompt_text = self.log_path, self.prompt_text
+        if interrupted or self.stopped:
+            status = "stopped"
         else:
+            status = "done" if code == 0 else "failed"
+
+        extra = {}
+        if rec.get("receipt") and status == "done":
+            rp = ctx.root / rec["receipt"]
+            if not rp.exists():
+                extra["warning"] = "agent 正常结束，但没有写回执"
+            else:
+                try:
+                    r = json.loads(rp.read_text(encoding="utf-8"))
+                    extra["receipt_status"] = r.get("status")
+                except Exception:
+                    extra["warning"] = "回执不是合法的 JSON"
+        if rec.get("kind") == "review" and rec.get("out") and status == "done":
             try:
-                r = json.loads(rp.read_text(encoding="utf-8"))
-                extra["receipt_status"] = r.get("status")
-            except Exception:
-                extra["warning"] = "回执不是合法的 JSON"
-    if rec.get("kind") == "review" and rec.get("out") and status == "done":
-        try:
-            txt = (ctx.root / rec["out"]).read_text(encoding="utf-8", errors="replace")
-            m = re.search(r"VERDICT:\s*(APPROVE|REQUEST_CHANGES)", txt)
-            extra["verdict"] = m.group(1) if m else "UNKNOWN"
-        except OSError:
-            pass
+                txt = (ctx.root / rec["out"]).read_text(encoding="utf-8", errors="replace")
+                m = re.search(r"VERDICT:\s*(APPROVE|REQUEST_CHANGES)", txt)
+                extra["verdict"] = m.group(1) if m else "UNKNOWN"
+            except OSError:
+                pass
 
-    # 额度不够：失败、或「正常结束但没写回执」，且日志末尾有额度报错
-    no_receipt = bool(rec.get("receipt")) and status == "done" and "warning" in extra
-    rest: list[str] = []
-    if status == "failed" or no_receipt:
-        logf.flush()
-        pat = agent.get("quota_pattern") or QUOTA_PATTERN
-        if re.search(pat, log_tail(log_path), re.I):
-            until = quota_reset_time(ctx, rec["agent"])
-            mark_quota(ctx, rec["agent"], until, "运行中报额度用完")
-            status = "failed"
-            extra["quota_exhausted"] = True
-            extra["error"] = f"{rec['agent']} 额度用完（预计 {until:%m-%d %H:%M} 恢复）"
-            nxt, rest, skipped = pick_agent(ctx, list(rec.get("chain") or []))
-            if nxt == COMMANDER:
-                extra["handed_to_agent"] = COMMANDER_LABEL
-                extra["returned_to_commander"] = True
-                extra["error"] += "；按分工交还主控 Claude 自己做"
-            elif nxt:
-                extra["handed_to_agent"] = nxt
-            elif rec.get("chain"):
-                extra["error"] += "；后备 agent 都不可用：" + "；".join(skipped)
-    final = finish(status, code, **extra)
+        # 额度不够：失败、或「正常结束但没写回执」，且日志末尾有额度报错
+        no_receipt = bool(rec.get("receipt")) and status == "done" and "warning" in extra
+        rest: list[str] = []
+        if status == "failed" or no_receipt:
+            pat = agent.get("quota_pattern") or QUOTA_PATTERN
+            if re.search(pat, log_tail(log_path), re.I):
+                until = quota_reset_time(ctx, rec["agent"])
+                mark_quota(ctx, rec["agent"], until, "运行中报额度用完")
+                status = "failed"
+                extra["quota_exhausted"] = True
+                extra["error"] = f"{rec['agent']} 额度用完（预计 {until:%m-%d %H:%M} 恢复）"
+                nxt, rest, skipped = pick_agent(ctx, list(rec.get("chain") or []))
+                if nxt == COMMANDER:
+                    extra["handed_to_agent"] = COMMANDER_LABEL
+                    extra["returned_to_commander"] = True
+                    extra["error"] += "；按分工交还主控 Claude 自己做"
+                elif nxt:
+                    extra["handed_to_agent"] = nxt
+                elif rec.get("chain"):
+                    extra["error"] += "；后备 agent 都不可用：" + "；".join(skipped)
+        final = self.finish(status, code, **extra)
+        if final["status"] == "stopped":
+            return code or 1, None
 
-    if final.get("returned_to_commander"):
-        if echo:
-            print(f"\n↩ {rec['agent']} 额度用完：这张单按分工交还{COMMANDER_LABEL}自己做\n", flush=True)
-        return code or 1
-    if final.get("handed_to_agent"):
-        nxt = final["handed_to_agent"]
-        prompt2 = prompt_text + HANDOFF_NOTE.replace("<<PREV>>", rec["agent"])
-        keep = {k: rec[k] for k in ("task", "receipt", "lane") if rec.get(k)}
-        members = chain_members(nxt)
-        if len(members) > 1:  # 并行分工：每人一条记录、一份回执，都放到后台
-            ids = []
-            for ag in members:
-                kw = dict(keep)
-                if rec.get("receipt"):
-                    kw["receipt"] = group_receipt(rec["receipt"], ag)
-                p2 = group_prompt(prompt2, rec.get("receipt"), members, ag, rec.get("task"))
-                new = create_run(ctx, ag, rec.get("kind", "dispatch"), rec["title"], p2,
-                                 chain=[], handed_from=rid, group=members, **kw)
-                ids.append(new["id"])
-            latest = ctx.load_run(rid)
-            latest.update(handed_to=ids[0], handed_to_all=ids)
-            ctx.save_run(latest)
-            for nid in ids:
-                spawn_bg(ctx, nid)
+        if final.get("returned_to_commander"):
             if echo:
-                print(f"\n↪ {rec['agent']} 额度用完，已交给 {'、'.join(members)} 并行接手  "
-                      f"id={' '.join(ids)}\n", flush=True)
-            return code or 1
-        new = create_run(ctx, nxt, rec.get("kind", "dispatch"), rec["title"], prompt2,
-                         out=(ctx.root / rec["out"]) if rec.get("out") else None,
-                         chain=rest, handed_from=rid, **keep)
-        latest = ctx.load_run(rid)
-        latest["handed_to"] = new["id"]
-        ctx.save_run(latest)
-        if echo:
-            print(f"\n↪ {rec['agent']} 额度用完，已交给 {nxt} 接手  id={new['id']}\n", flush=True)
-        return execute(ctx, new["id"], echo)
-    return follow_escalation(final, code if status == "done" else (code or 1))
+                print(f"\n↩ {rec['agent']} 额度用完：这张单按分工交还{COMMANDER_LABEL}自己做\n", flush=True)
+            return code or 1, None
+        if final.get("handed_to_agent"):
+            nxt = final["handed_to_agent"]
+            prompt2 = prompt_text + HANDOFF_NOTE.replace("<<PREV>>", rec["agent"])
+            keep = {k: rec[k] for k in ("task", "receipt", "lane") if rec.get(k)}
+            members = chain_members(nxt)
+            if len(members) > 1:  # 并行分工：每人一条记录、一份回执，都放到后台
+                ids = []
+                for ag in members:
+                    kw = dict(keep)
+                    if rec.get("receipt"):
+                        kw["receipt"] = group_receipt(rec["receipt"], ag)
+                    p2 = group_prompt(prompt2, rec.get("receipt"), members, ag, rec.get("task"))
+                    new = create_run(ctx, ag, rec.get("kind", "dispatch"), rec["title"], p2,
+                                     chain=[], handed_from=rid, group=members, **kw)
+                    ids.append(new["id"])
+                latest = ctx.load_run(rid)
+                latest.update(handed_to=ids[0], handed_to_all=ids)
+                ctx.save_run(latest)
+                for nid in ids:
+                    submit(ctx, nid)
+                if echo:
+                    print(f"\n↪ {rec['agent']} 额度用完，已交给 {'、'.join(members)} 并行接手  "
+                          f"id={' '.join(ids)}\n", flush=True)
+                return code or 1, None
+            new = create_run(ctx, nxt, rec.get("kind", "dispatch"), rec["title"], prompt2,
+                             out=(ctx.root / rec["out"]) if rec.get("out") else None,
+                             chain=rest, handed_from=rid, **keep)
+            latest = ctx.load_run(rid)
+            latest["handed_to"] = new["id"]
+            ctx.save_run(latest)
+            if echo:
+                print(f"\n↪ {rec['agent']} 额度用完，已交给 {nxt} 接手  id={new['id']}\n", flush=True)
+            return code or 1, new["id"]
+        return self.follow_escalation(final, code if status == "done" else (code or 1))
+
+
+
+def _execute_sync(run: _RunExecution) -> tuple[int, str | None]:
+    with ExitStack() as resources:
+        job = procs.Job()
+        resources.callback(job.close)
+        if run.stopped:
+            run.finish("stopped", None)
+            return 1, None
+        try:
+            proc = procs.spawn(run.cmd, job=job, **run.kw)
+        except OSError as exc:
+            return run.start_failed(exc)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                resources.callback(stream.close)
+
+        def feed():
+            try:
+                with proc.stdin as pipe:
+                    pipe.write(run.prompt_text.encode("utf-8"))
+            except (OSError, ValueError):
+                pass
+
+        def pump(stream, to_out: bool):
+            for line in iter(stream.readline, b""):
+                run.logw(line, to_out)
+
+        threads = [threading.Thread(target=pump, args=(proc.stdout, True), daemon=True),
+                   threading.Thread(target=pump, args=(proc.stderr, False), daemon=True)]
+        if proc.stdin is not None:
+            threads.append(threading.Thread(target=feed, daemon=True))
+        interrupted = False
+        try:
+            run.started(proc.pid)
+            for thread in threads:
+                thread.start()
+            if run.stopped:
+                kill_tree(proc.pid, job)
+            try:
+                code = proc.wait()
+            except KeyboardInterrupt:
+                interrupted = True
+                kill_tree(proc.pid, job)
+                code = proc.wait()
+        finally:
+            job.close()
+            if proc.poll() is None:
+                proc.wait()
+            for thread in threads:
+                if thread.ident is not None:
+                    thread.join()
+        return run.complete(code, interrupted, spawn_bg)
+
+
+def execute(ctx: Ctx, rid: str, echo: bool) -> int:
+    code = 0
+    while rid is not None and _claim_run(ctx, rid):
+        with ExitStack() as files:
+            code, rid = _execute_sync(_RunExecution(ctx, rid, echo, files))
+    return code
+
+
+async def _execute_async(run: _RunExecution, jobs: dict[str, tuple[int, procs.Job]],
+                         submit) -> tuple[int, str | None]:
+    if run.stopped:
+        run.finish("stopped", None)
+        return 1, None
+    job = procs.Job()
+    proc = None
+    try:
+        try:
+            cmd = procs.resolve_command(procs.project_argv(run.cmd, run.ctx.root))
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, **run.kw, **procs.spawn_options(job))
+            procs.attach_job(job, proc.pid)
+        except OSError as exc:
+            if proc is not None and proc.returncode is None:
+                proc.kill()
+                await proc.communicate()
+            return run.start_failed(exc)
+
+        jobs[run.rid] = proc.pid, job
+        run.started(proc.pid)
+        if run.stopped:
+            kill_tree(proc.pid, job)
+
+        async def feed():
+            try:
+                proc.stdin.write(run.prompt_text.encode("utf-8"))
+                await proc.stdin.drain()
+            except (OSError, ValueError):
+                pass
+            finally:
+                proc.stdin.close()
+
+        async def pump(stream, to_out):
+            # Stream long lines in pieces when they exceed the reader limit.
+            while True:
+                try:
+                    line = await stream.readuntil(b"\n")
+                except asyncio.LimitOverrunError as exc:
+                    line = await stream.readexactly(exc.consumed)
+                except asyncio.IncompleteReadError as exc:
+                    if exc.partial:
+                        run.logw(exc.partial, to_out)
+                    break
+                run.logw(line, to_out)
+
+        async def wait_tree():
+            # asyncio's wait can also wait for pipe EOF. Close the job when its
+            # leader exits so descendants holding the pipes cannot prevent EOF.
+            while proc.returncode is None:
+                await asyncio.sleep(0.05)
+            job.close()
+            await proc.wait()
+
+        async with asyncio.TaskGroup() as group:
+            group.create_task(pump(proc.stdout, True))
+            group.create_task(pump(proc.stderr, False))
+            group.create_task(wait_tree())
+            if proc.stdin is not None:
+                group.create_task(feed())
+        return run.complete(proc.returncode, False, submit)
+    finally:
+        jobs.pop(run.rid, None)
+        job.close()
+        if proc is not None and proc.returncode is None:
+            await proc.communicate()
+
+
+class RunSupervisor:
+    """Run background dispatches on one event loop and own their jobs."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._runs: dict[str, Ctx] = {}
+        self._jobs: dict[str, tuple[int, procs.Job]] = {}  # Event-loop thread only.
+        self._closed = False
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._serve, name="orch-runs", daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        try:
+            self._loop.run_forever()
+        finally:
+            tasks = asyncio.all_tasks(self._loop)
+            for task in tasks:
+                task.cancel()
+            try:
+                if tasks:
+                    self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+            finally:
+                self._loop.close()
+
+    def submit(self, ctx, run_id: str) -> None:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("派活监督器正在关闭")
+            if run_id in self._runs:
+                return
+            if not _claim_run(ctx, run_id):
+                return
+            self._runs[run_id] = ctx
+            self._loop.call_soon_threadsafe(lambda: self._loop.create_task(self._run(ctx, run_id)))
+
+    def _follow(self, ctx: Ctx, rid: str):
+        try:
+            self.submit(ctx, rid)
+        except RuntimeError:
+            rec = ctx.load_run(rid)
+            rec.update(status="stopped", ended=now_iso())
+            ctx.save_run(rec)
+
+    async def _run(self, supplied_ctx: Ctx, rid: str):
+        ctx = Ctx(supplied_ctx.root)
+        try:
+            with ExitStack() as files:
+                run = _RunExecution(ctx, rid, False, files)
+                _, next_id = await _execute_async(run, self._jobs, self._follow)
+                if next_id:
+                    self._follow(ctx, next_id)
+        except (Exception, SystemExit, asyncio.CancelledError) as exc:
+            try:
+                rec = ctx.load_run(rid)
+                if rec["status"] in ACTIVE:
+                    stopped = (ctx.runs / f"{rid}.stop").exists() or isinstance(exc, asyncio.CancelledError)
+                    rec.update(status="stopped" if stopped else "failed", ended=now_iso())
+                    if not stopped:
+                        rec["error"] = f"监督器异常：{exc}"
+                    ctx.save_run(rec)
+            except (OSError, RuntimeError) as write_error:
+                runtime_log(f"无法保存派活 {rid} 状态：{write_error}")
+        finally:
+            with self._lock:
+                self._runs.pop(rid, None)
+                if self._closed and not self._runs:
+                    self._loop.stop()
+
+    def _terminate(self, run_id: str):
+        target = self._jobs.get(run_id)
+        if target is not None:
+            kill_tree(*target)
+
+    def stop(self, run_id: str) -> bool:
+        with self._lock:
+            ctx = self._runs.get(run_id)
+            if ctx is None:
+                return False
+            (ctx.runs / f"{run_id}.stop").write_text(now_iso(), encoding="utf-8")
+            self._loop.call_soon_threadsafe(self._terminate, run_id)
+            return True
+
+    def active_count(self) -> int:
+        with self._lock:
+            return len(self._runs)
+
+    def shutdown(self, timeout: float = 3.0) -> None:
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                for rid, ctx in self._runs.items():
+                    try:
+                        (ctx.runs / f"{rid}.stop").write_text(now_iso(), encoding="utf-8")
+                        self._loop.call_soon_threadsafe(self._terminate, rid)
+                    except OSError as exc:
+                        runtime_log(f"无法停止派活 {rid}：{exc}")
+                if not self._runs:
+                    self._loop.call_soon_threadsafe(self._loop.stop)
+        self._thread.join(timeout=max(0, timeout))
 
 
 def spawn_bg(ctx: Ctx, rid: str):
@@ -1707,12 +1967,45 @@ def ensure_dashboard(ctx: Ctx) -> str | None:
     return url
 
 
+def _submit_to_runtime(ctx: Ctx, rid: str) -> int | None:
+    conn = None
+    try:
+        app = app_dir()
+        runtime = json.loads((app / "runtime.json").read_text(encoding="utf-8"))
+        port, pid, token = runtime["port"], runtime["pid"], runtime["token"]
+        if not (type(port) is int and 0 < port <= 65535 and type(pid) is int
+                and 0 < pid <= 0xFFFFFFFF and isinstance(token, str) and token and pid_alive(pid)):
+            return None
+        # A CLI can dispatch from a project the runtime has never opened.
+        state = AppState(app / "state.json")
+        if all(item["path"] != str(ctx.root) for item in state.recent()):
+            state.touch_project(ctx.root)
+        conn = HTTPConnection("127.0.0.1", port, timeout=1.5)
+        conn.request("POST", "/api/runtime/dispatch", body=json.dumps({"run_id": rid}),
+                     headers={"X-Orch-Runtime-Token": token, "Content-Type": "application/json"})
+        with conn.getresponse() as response:
+            if response.status == 200 and json.loads(response.read()).get("ok") is True:
+                return port
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, HTTPException, OverflowError):
+        pass
+    finally:
+        if conn is not None:
+            conn.close()
+    return None
+
+
 def launch(ctx: Ctx, rec: dict, bg: bool) -> int:
-    url = ensure_dashboard(ctx)
+    port = _submit_to_runtime(ctx, rec["id"]) if bg and rec["kind"] == "dispatch" else None
+    if port is None:
+        url = ensure_dashboard(ctx)
+    else:
+        url = (f"http://127.0.0.1:{port}" if ctx.setting("auto_dashboard", True)
+               and not os.environ.get("ORCH_NO_DASHBOARD") else None)
     if url:
         print(f"  看板：{url}")
     if bg:
-        spawn_bg(ctx, rec["id"])
+        if port is None:
+            spawn_bg(ctx, rec["id"])
         print(f"✓ 已在后台启动  id={rec['id']}  agent={rec['agent']}")
         me = cli_name()
         print(f"  查看：{me} logs {rec['id']} -f    等待：{me} wait {rec['id']}")
@@ -1786,6 +2079,8 @@ def cmd_init(ctx: Ctx, a):
     print("下一步：orch doctor" if is_frozen() else "下一步：python orch.py doctor")
 
 
+AGY_INSTALL_PS = "irm https://antigravity.google/cli/install.ps1 | iex"
+AGY_INSTALL_PS_NOTICE = "这一步由官方 PowerShell 脚本完成"
 INSTALLERS: dict[str, dict] = {
     "node": {"label": "Node.js", "group": "base", "exe": "node", "deps": [], "mode": "script",
              "script": "winget install --id OpenJS.NodeJS.LTS -e --accept-package-agreements --accept-source-agreements"},
@@ -1796,7 +2091,7 @@ INSTALLERS: dict[str, dict] = {
     "codex": {"label": "Codex", "group": "agent", "exe": "codex", "deps": ["node"], "mode": "script",
               "script": "npm install -g @openai/codex"},
     "agy": {"label": "Antigravity CLI", "group": "agent", "exe": "agy", "deps": [], "mode": "script",
-            "script": "irm https://antigravity.google/cli/install.ps1 | iex"},
+            "script": AGY_INSTALL_PS},
     "dsh": {"label": "DeepSeek Harness", "group": "agent", "exe": "dsh", "deps": [], "mode": "page",
             "url": "https://www.deepseek.com/harness/"},
 }
@@ -1873,7 +2168,9 @@ def _install_snapshot() -> dict[str, dict]:
                     (stage for stage, pattern in reversed(_INSTALL_STAGES)
                      if re.search(pattern, "\n".join(lines), re.I)), row["stage"]
                 )
-                _installs[kind]["stage"] = row["stage"]
+                if _installs[kind]["stage"] != row["stage"]:
+                    _installs[kind]["stage"] = row["stage"]
+                    _events.publish("install")
         return statuses
 
 
@@ -1922,9 +2219,17 @@ def _run_installer(kind: str) -> int:
     kw = {"creationflags": CREATE_NO_WINDOW} if os.name == "nt" else {}
     with log.open("wb") as output:
         try:
+            if kind == "agy":
+                output.write((AGY_INSTALL_PS_NOTICE + "\n").encode("utf-8"))
+                output.flush()
+                argv = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", AGY_INSTALL_PS]
+            else:
+                argv = script.split()
+                if argv[0] == "winget" and IS_WIN:
+                    argv[0] = "winget.exe"
             result = subprocess.run(
-                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
-                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, **kw,
+                procs.resolve_command(argv), stdin=subprocess.DEVNULL, stdout=output,
+                stderr=subprocess.STDOUT, shell=False, **kw,
             )
         except OSError as exc:
             output.write(f"{exc}\n".encode("utf-8"))
@@ -1940,6 +2245,7 @@ def _install_worker() -> None:
             kind = _install_queue[0]
             row = _installs[kind]
             row.update(state="running", stage="准备环境", started=now_iso())
+            _events.publish("install")
         code = None
         ok = False
         try:
@@ -1947,6 +2253,7 @@ def _install_worker() -> None:
             code = _run_installer(kind)
             with _install_lock:
                 row["stage"] = "复检可用性"
+                _events.publish("install")
             refresh_path()
             ok = code == 0 and bool(shutil.which(INSTALLERS[kind]["exe"]))
             lines = _install_tail(kind)
@@ -1958,6 +2265,7 @@ def _install_worker() -> None:
             row.update(state="done" if ok else "failed", stage="复检可用性", ended=now_iso(),
                        exit_code=code, log_tail=lines)
             _install_queue.pop(0)
+            _events.publish("install")
             if not _install_queue:
                 return
 
@@ -1977,10 +2285,11 @@ def _queue_install(kind: str) -> list[str]:
             _install_queue.append(tool)
             _installs[tool] = {"state": "queued", "stage": "准备环境", "started": None,
                                "ended": None, "exit_code": None, "log_tail": []}
+            _events.publish("install")
 
         if kind == "all":
             for tool, spec in INSTALLERS.items():
-                if spec["mode"] == "script" and not shutil.which(spec["exe"]):
+                if tool != "agy" and spec["mode"] == "script" and not shutil.which(spec["exe"]):
                     add(tool)
         else:
             add(kind)
@@ -1996,11 +2305,11 @@ def doctor_report(ctx: Ctx) -> dict:
     agents = []
     for name, ag in ctx.agents().items():
         cmd = ag.get("cmd") or []
-        exe = shutil.which(str(cmd[0])) if cmd else None
+        ok = bool(cmd) and cli_block(ctx, name) is None
         name_on_path = _command_name(cmd)
         install_kind = next((kind for kind, spec in INSTALLERS.items() if name_on_path == spec["exe"]), None)
-        agents.append({"name": name, "label": ag.get("label", name), "ok": bool(exe), "cmd": cmd,
-                       "missing": None if exe else str(cmd[0]) if cmd else "?",
+        agents.append({"name": name, "label": ag.get("label", name), "ok": ok, "cmd": cmd,
+                       "missing": None if ok else str(cmd[0]) if cmd else "?",
                         "install_kind": install_kind,
                        "quota": quota_block(ctx, name)})
     return {"ok": bool(git_path) and all(agent["ok"] for agent in agents),
@@ -2056,8 +2365,8 @@ def _cached(key, ttl: float, fresh: bool, compute):
 def _probe(args: list[str], timeout: float = 8.0) -> tuple[int | None, str]:
     kw = {"creationflags": CREATE_NO_WINDOW} if os.name == "nt" else {}
     try:
-        p = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout,
-                           encoding="utf-8", errors="replace", **kw)
+        p = subprocess.run(procs.resolve_command(args), capture_output=True, stdin=subprocess.DEVNULL,
+                           timeout=timeout, encoding="utf-8", errors="replace", shell=False, **kw)
     except (OSError, subprocess.TimeoutExpired):
         return None, ""
     return p.returncode, (p.stdout or "") + (p.stderr or "")
@@ -2174,21 +2483,35 @@ def open_login_terminal(kind: str) -> dict:
     if not spec:
         return {"ok": False, "error": "不认识的账号类型"}
     refresh_path()
-    if not shutil.which(kind):
-        return {"ok": False, "error": f"没有找到命令 {kind}，先安装它"}
     words = [kind, *spec["login"]]
     line = " ".join(words)
     try:
+        argv = procs.resolve_command(words)
         if os.name == "nt":
-            subprocess.Popen(["cmd.exe", "/k", *words], creationflags=subprocess.CREATE_NEW_CONSOLE)
+            terminal = shutil.which("wt.exe")
+            if terminal:
+                try:
+                    subprocess.Popen([terminal, "new-tab", *argv], stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, shell=False)
+                except OSError:
+                    terminal = None
+            if not terminal:
+                subprocess.Popen(argv, creationflags=subprocess.CREATE_NEW_CONSOLE, shell=False)
         elif sys.platform == "darwin":
-            subprocess.Popen(["osascript", "-e", f'tell application "Terminal" to do script "{line}"',
-                              "-e", 'tell application "Terminal" to activate'])
+            import shlex
+
+            command = json.dumps(shlex.join(argv), ensure_ascii=False)
+            subprocess.Popen(["osascript", "-e", f'tell application "Terminal" to do script {command}',
+                              "-e", 'tell application "Terminal" to activate'],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=False)
         else:
             term = next((t for t in ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm") if shutil.which(t)), None)
             if not term:
                 return {"ok": False, "error": f"没找到可用的终端程序，请自己打开终端运行：{line}", "command": line}
-            subprocess.Popen([term, "--", *words] if term == "gnome-terminal" else [term, "-e", line])
+            subprocess.Popen([term, "--" if term == "gnome-terminal" else "-e", *argv],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=False)
+    except FileNotFoundError:
+        return {"ok": False, "error": f"没有找到命令 {kind}，先安装它"}
     except OSError as e:
         return {"ok": False, "error": f"打开终端失败：{e}。请自己打开终端运行：{line}", "command": line}
     with _account_lock:      # 登录完要立刻看到新状态
@@ -2489,15 +2812,14 @@ def cmd_stop(ctx: Ctx, a):
     print(msg)
 
 
-def stop_run(ctx: Ctx, rid: str) -> str:
+def stop_run(ctx: Ctx, rid: str, supervisor: RunSupervisor | None = None) -> str:
     rec = ctx.reconcile(ctx.load_run(rid))
     if rec["status"] not in ACTIVE:
         return f"{rid} 已经是 {rec['status']}，不用停"
-    (ctx.runs / f"{rid}.stop").write_text(now_iso(), encoding="utf-8")
-    if rec.get("pid"):
-        kill_tree(rec["pid"])
-    else:
-        kill_tree(rec.get("worker_pid"))
+    if supervisor is None or not supervisor.stop(rid):
+        (ctx.runs / f"{rid}.stop").write_text(now_iso(), encoding="utf-8")
+        if rec.get("pid"):
+            kill_tree(rec["pid"])
     for _ in range(30):
         if ctx.load_run(rid)["status"] not in ACTIVE:
             break
@@ -2896,6 +3218,30 @@ def compute_workflow(agents: dict, runs: list[dict], settings: dict,
 VIEWABLE_DIRS = ("plans", "tasks", "receipts", "reviews", "logs")
 
 
+class _DashboardEvents:
+    def __init__(self):
+        self.changed = threading.Condition()
+        self.revision = 0
+        self.latest: dict[str, int] = {}
+
+    def publish(self, *kinds: str) -> None:
+        with self.changed:
+            for kind in kinds:
+                self.revision += 1
+                self.latest[kind] = self.revision
+            self.changed.notify_all()
+
+    def after(self, revision: int, closed: threading.Event, timeout: float) -> list[dict]:
+        with self.changed:
+            self.changed.wait_for(lambda: self.revision > revision or closed.is_set(), timeout=timeout)
+            return [{"type": kind, "rev": rev}
+                    for kind, rev in sorted(self.latest.items(), key=lambda item: item[1])
+                    if rev > revision]
+
+
+_events = _DashboardEvents()
+
+
 def _dashboard_config(ctx: Ctx) -> tuple[dict | None, str | None]:
     try:
         source = (ctx.root / "agents.toml").read_text(encoding="utf-8")
@@ -2941,7 +3287,62 @@ class DashboardState:
         self._clients: dict[str, float] = {}
         self._lock = threading.RLock()
         self._settings_lock = threading.Lock()
+        self._run_cache_lock = threading.Lock()
+        self._run_cache: dict[Path, dict] = {}
+        self._runtime_token: str | None = None
+        self.supervisor: RunSupervisor | None = None
         self.last_switch: dict | None = None   # 最近一次「别的项目开始任务 → 自动切过去」
+
+    def run_records(self, ctx: Ctx, limit: int) -> list[dict]:
+        with self._run_cache_lock:
+            cache = self._run_cache.setdefault(ctx.root, {})
+            return ctx.list_runs(limit, cache=cache)
+
+    def _event_mtimes(self) -> dict[str, dict]:
+        roots = {Path(item["path"]) for item in self.app.data["recent_projects"]}
+        current = self.ctx
+        if current is not None:
+            roots.add(current.root)
+        install_dir = self.app.path.parent / "installs"
+        files = {"projects": [self.app.path], "runs": [], "quota": [],
+                 "install": list(install_dir.glob("*.log"))}
+        for root in roots:
+            files["runs"].extend((root / ".orch" / "runs").glob("*.json"))
+            files["runs"].extend((root / "receipts").glob("*.json"))
+            files["quota"].append(root / ".orch" / "quota.json")
+        mtimes: dict[str, dict] = {kind: {} for kind in files}
+        for kind, paths in files.items():
+            for path in paths:
+                try:
+                    mtimes[kind][path] = path.stat().st_mtime_ns
+                except OSError:
+                    pass
+        return mtimes
+
+    def scan_events(self, closed: threading.Event) -> None:
+        previous = self._event_mtimes()
+        while not closed.wait(2):
+            current = self._event_mtimes()
+            changed = [kind for kind in current if current[kind] != previous[kind]]
+            if changed:
+                _events.publish(*changed)
+            previous = current
+
+    def submit_dispatch(self, rid: str) -> Ctx | None:
+        if self.supervisor is None:
+            return None
+        roots = [self.ctx.root] if self.ctx is not None else []
+        roots.extend(Path(item["path"]) for item in self.app.recent() if item["valid"])
+        for root in dict.fromkeys(roots):
+            ctx = Ctx(root)
+            if not ctx.run_path(rid).is_file():
+                continue
+            rec = ctx.load_run(rid)
+            if rec.get("kind") != "dispatch":
+                return None
+            self.supervisor.submit(ctx, rid)
+            return ctx
+        return None
 
     def console_summary(self) -> dict | None:
         if self.mode != "desktop":
@@ -2982,7 +3383,7 @@ class DashboardState:
                 continue
             seen.add(pid)
             try:
-                runs = current.list_runs(limit) if pid == project_id(current.root) else Ctx(root).list_runs(limit)
+                runs = self.run_records(current if root == current.root else Ctx(root), limit)
             except Exception:
                 continue
             for r in runs:
@@ -2999,6 +3400,7 @@ class DashboardState:
         with self._lock:
             self.app._touch_project(ctx.root, activate=True)
             self.ctx = ctx
+        _events.publish("projects", "runs", "quota")
         hook = self.hooks.get("project_opened")
         if hook is not None:
             hook(ctx)
@@ -3058,6 +3460,49 @@ def make_handler(state_or_ctx):
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
 
+        def _ui(self, relative: str):
+            types = {".html": "text/html; charset=utf-8", ".css": "text/css",
+                     ".js": "text/javascript", ".woff2": "font/woff2",
+                     ".png": "image/png", ".svg": "image/svg+xml"}
+            path = Path(relative)
+            try:
+                if (path.is_absolute() or path.drive or "\\" in relative or ":" in relative
+                        or ".." in path.parts or "\0" in relative or path.suffix not in types):
+                    raise ValueError
+                root = resource_path("ui").resolve()
+                file = (root / path).resolve()
+                if not file.is_relative_to(root):
+                    raise ValueError
+                body = file.read_bytes()
+            except (OSError, RuntimeError, ValueError):
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, body, types[path.suffix])
+
+        def _event_stream(self):
+            closed = getattr(self.server, "events_closed", threading.Event())
+            with _events.changed:
+                revision = _events.revision
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.connection.settimeout(15)
+            try:
+                self.wfile.write(b": connected\n\n")
+                heartbeat = time.monotonic() + 15
+                while not closed.is_set():
+                    events = _events.after(revision, closed, max(0.0, heartbeat - time.monotonic()))
+                    if closed.is_set():
+                        return
+                    if time.monotonic() >= heartbeat:
+                        self.wfile.write(b": heartbeat\n\n")
+                        heartbeat = time.monotonic() + 15
+                    for event in events:
+                        self.wfile.write(b"data: " + json.dumps(event).encode("utf-8") + b"\n\n")
+                        revision = event["rev"]
+            except OSError:
+                pass
+
         def _ctx(self, query) -> Ctx | None:
             key = query.get("project", [None])[0]
             ctx = state.ctx_for(key)
@@ -3109,7 +3554,13 @@ def make_handler(state_or_ctx):
             u = urlparse(self.path)
             state.note_client(self.headers.get("X-Orch-Client", ""))
             if u.path == "/":
+                if (resource_path("ui") / "index.html").is_file():
+                    return self._ui("index.html")
                 return self._send(200, dashboard_html().encode("utf-8"), "text/html; charset=utf-8")
+            if u.path.startswith("/ui/"):
+                return self._ui(unquote(u.path[len("/ui/"):]))
+            if u.path == "/api/events":
+                return self._event_stream()
             if u.path == "/api/runtime":
                 return self._runtime()
             if u.path == "/api/projects":
@@ -3197,7 +3648,7 @@ def make_handler(state_or_ctx):
                     ctx._cfg = cfg
                     return self._json(doctor_report(ctx))
                 configured = cfg.get("agents", {}).copy()
-                runs = ctx.list_runs(200)
+                runs = state.run_records(ctx, 200)
                 for run in runs:
                     name = run.get("agent")
                     if name in INTERNAL_AGENTS:
@@ -3260,6 +3711,31 @@ def make_handler(state_or_ctx):
         def do_POST(self):
             u = urlparse(self.path)
             state.note_client(self.headers.get("X-Orch-Client", ""))
+            if u.path == "/api/runtime/dispatch":
+                provided = self.headers.get("X-Orch-Runtime-Token", "").encode("latin-1")
+                if not state._runtime_token or not secrets.compare_digest(provided, state._runtime_token.encode()):
+                    self._discard_body()
+                    return self._json({"error": "forbidden"}, 403)
+                try:
+                    data = self._read_json(required=True)
+                    rid = data.get("run_id")
+                    if not isinstance(rid, str) or not re.fullmatch(r"[\w-]+", rid):
+                        return self._json({"error": "invalid_run_id"}, 400)
+                    submitted = state.submit_dispatch(rid)
+                except (ValueError, OverflowError):
+                    return self._json({"error": "bad_params"}, 400)
+                except (OSError, RuntimeError):
+                    return self._json({"error": "unavailable"}, 503)
+                if submitted is None:
+                    return self._json({"error": "no such run"}, 404)
+                try:
+                    self._json({"ok": True})
+                finally:
+                    try:
+                        state.follow_activity(submitted.root)
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        runtime_log(f"派活已提交，切换项目失败：{exc}")
+                return
             if u.path.startswith(("/api/console/", "/api/commander/")):
                 self._discard_body()
                 return self._send(404, b"not found", "text/plain")
@@ -3320,7 +3796,7 @@ def make_handler(state_or_ctx):
                 rid = data.get("id", q.get("id", [""])[0])
                 if not isinstance(rid, str) or not re.fullmatch(r"[\w-]+", rid) or not ctx.run_path(rid).exists():
                     return self._json({"error": "no such run"}, 404)
-                return self._json({"message": stop_run(ctx, rid)})
+                return self._json({"message": stop_run(ctx, rid, state.supervisor)})
             if u.path == "/api/accounts/login":
                 kind = data.get("kind")
                 if not isinstance(kind, str) or kind not in ACCOUNT_KINDS:
@@ -3380,6 +3856,7 @@ def make_handler(state_or_ctx):
                 key = data.get("id")
                 if isinstance(key, str) and re.fullmatch(r"[0-9a-f]{10}", key):
                     state.app.remove_project(key)
+                    _events.publish("projects")
                 return self._json({"ok": True})
             if u.path == "/api/projects/activity":
                 path = data.get("path")
@@ -3392,6 +3869,7 @@ def make_handler(state_or_ctx):
             if u.path == "/api/projects/pin":
                 if isinstance(data.get("pinned"), bool):
                     state.app._pin_project(data.get("id"), data["pinned"])
+                    _events.publish("projects")
                 return self._json({"ok": True})
             if u.path == "/api/shutdown":
                 # 只有网页版看板可以被关掉：桌面版启动时用它把 8765 端口接管过来
@@ -3416,6 +3894,23 @@ def make_handler(state_or_ctx):
 class _DashboardServer(ThreadingHTTPServer):
     allow_reuse_address = not IS_WIN
 
+    def __init__(self, address, handler, state: DashboardState):
+        self.events_closed = threading.Event()
+        self.state = state
+        super().__init__(address, handler)
+
+    def serve_forever(self, poll_interval=0.5):
+        scanner = threading.Thread(target=self.state.scan_events, args=(self.events_closed,),
+                                   name="orch-events", daemon=True)
+        scanner.start()
+        try:
+            super().serve_forever(poll_interval)
+        finally:
+            self.events_closed.set()
+            with _events.changed:
+                _events.changed.notify_all()
+            scanner.join(timeout=0.2)
+
     def server_bind(self):
         if IS_WIN:
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -3428,13 +3923,13 @@ def start_server(state: DashboardState, port: int, strict: bool = False) -> tupl
     if not 0 <= port <= 65535:
         raise OSError(f"端口不在有效范围内：{port}")
     if strict or port == 0:
-        srv = _DashboardServer((host, port), handler)
+        srv = _DashboardServer((host, port), handler, state)
     else:
         end = min(port + 20, 65536)
         while port < end:
             port = find_free_port(port, span=end - port)
             try:
-                srv = _DashboardServer((host, port), handler)
+                srv = _DashboardServer((host, port), handler, state)
                 break
             except OSError:  # 探测和正式监听之间可能有别的进程抢到端口。
                 port += 1
@@ -3451,6 +3946,15 @@ def start_server(state: DashboardState, port: int, strict: bool = False) -> tupl
     return srv, state.port
 
 
+def _dashboard_target(ctx: Ctx, app: AppState, port: int | None) -> tuple[Ctx | None, int]:
+    if not (ctx.root / "agents.toml").is_file():
+        path = app.data.get("active_project")
+        ctx = Ctx(Path(path)) if isinstance(path, str) and path else None
+    cfg, _ = _dashboard_config(ctx) if ctx is not None else (None, None)
+    settings = (cfg or {}).get("settings", {})
+    return ctx, port if port is not None else int(settings.get("dashboard_port", 8765))
+
+
 def cmd_dashboard(ctx: Ctx, a):
     if a.desktop:
         import desktop
@@ -3462,12 +3966,7 @@ def cmd_dashboard(ctx: Ctx, a):
         finally:
             sys.argv = argv
     app = AppState()
-    if not (ctx.root / "agents.toml").is_file():
-        path = app.data.get("active_project")
-        ctx = Ctx(Path(path)) if isinstance(path, str) and path else None
-    cfg, _ = _dashboard_config(ctx) if ctx is not None else (None, None)
-    settings = (cfg or {}).get("settings", {})
-    port = a.port if a.port is not None else int(settings.get("dashboard_port", 8765))
+    ctx, port = _dashboard_target(ctx, app, a.port)
     state = DashboardState(ctx, app=app)
     runtime = probe_orch(port)
     if runtime is None:
@@ -3496,6 +3995,365 @@ def cmd_dashboard(ctx: Ctx, a):
         srv.server_close()
 
 
+def _publish_runtime(path: Path, port: int, token: str) -> None:
+    # Restrict the temporary file before writing the token, then publish atomically.
+    fd, name = tempfile.mkstemp(prefix=".runtime-", dir=path.parent)
+    temp = Path(name)
+    try:
+        os.close(fd)
+        if IS_WIN:
+            system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+            sid_row = subprocess.run(procs.resolve_command([str(system / "whoami.exe"), "/user", "/fo", "csv", "/nh"]),
+                                     capture_output=True, check=True, timeout=2, shell=False,
+                                     creationflags=CREATE_NO_WINDOW).stdout
+            sid = next(csv.reader(sid_row.decode("utf-8", "replace").splitlines()))[-1]
+            if not re.fullmatch(r"S-\d+(?:-\d+)+", sid):
+                raise OSError("无法识别当前用户 SID")
+            # Some Windows workspaces grant these trustees access explicitly.
+            other_trustees = ["*" + other for other in ("S-1-5-18", "S-1-5-32-544", "S-1-3-4") if sid != other]
+            subprocess.run(procs.resolve_command([str(system / "icacls.exe"), str(temp), "/inheritance:r",
+                                                 "/grant:r", f"*{sid}:(F)", "/remove:g", *other_trustees]),
+                           capture_output=True, check=True, timeout=2, shell=False,
+                           creationflags=CREATE_NO_WINDOW)
+        else:
+            temp.chmod(0o600)
+        temp.write_text(json.dumps({"port": port, "pid": os.getpid(), "token": token}), encoding="utf-8")
+        with _file_lock(path.with_suffix(".lock")):
+            temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _remove_runtime(path: Path, token: str) -> None:
+    try:
+        with _file_lock(path.with_suffix(".lock")):
+            if json.loads(path.read_text(encoding="utf-8")).get("token") == token:
+                path.unlink()
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError) as exc:
+        runtime_log(f"清理运行时发现文件失败：{exc}")
+
+
+_HARNESS_METHODS = ("list", "start", "send", "decide", "interrupt", "stop", "set_permission", "events", "to_task")
+_HARNESS_UNAVAILABLE = "会话驱动暂不可用"
+_BAD_RUNTIME_PARAMS = "bad_params:"
+
+
+class _StartOnly(str):
+    pass
+
+
+_START_ONLY = _StartOnly("start")
+
+
+class _PoolSession:
+    """Support explicit startup with pools that expose only lazy send()."""
+
+    def __init__(self, session):
+        self.session = session
+        self.resume_override = None
+
+    def __getattr__(self, name):
+        return getattr(self.session, name)
+
+    @property
+    def permission(self):
+        return self.session.permission
+
+    @permission.setter
+    def permission(self, value):
+        self.session.permission = value
+
+    def start(self, resume):
+        override, self.resume_override = self.resume_override, None
+        self.session.start(resume if override is None else override)
+
+    def send(self, text, mode="send"):
+        if text is _START_ONLY:
+            return True
+        return self.session.send(text, mode)
+
+
+class _RuntimeHarness:
+    """Adapt the control protocol to the pool and persist project permissions."""
+
+    def __init__(self, state: DashboardState, pool_type, make_session):
+        self.state = state
+        self._keys: set[tuple[str, str]] = set()
+        self._lock = threading.RLock()
+        self._make_session = make_session
+        self.pool = pool_type(self._factory)
+        self._pool_start = getattr(self.pool, "start", None)
+        self._resume_request = None
+
+    def _project(self, project: str) -> tuple[Ctx, dict]:
+        if not isinstance(project, str) or not project:
+            raise ValueError(_BAD_RUNTIME_PARAMS + "请提供项目 ID")
+        ctx = self.state.ctx_for(project)
+        if ctx is None:
+            raise ValueError("找不到项目")
+        cfg, error = _dashboard_config(ctx)
+        if error:
+            raise ValueError(error)
+        return ctx, cfg.get("agents", {})
+
+    def _factory(self, project, agent, permission):
+        ctx, agents = self._project(project)
+        if agent not in agents:
+            raise ValueError("找不到会话成员")
+        session = self._make_session(project, agent, str(ctx.root), permission, agents[agent])
+        if self._pool_start is None:
+            session = _PoolSession(session)
+            if self._resume_request is not None:
+                requested_project, requested_agent, resume = self._resume_request
+                if (project, agent) == (requested_project, requested_agent):
+                    session.resume_override = resume
+        return session
+
+    def _permission(self, project, agent):
+        app = self.state.app
+        with app._mutex:
+            app._refresh()
+            mapping = app.data.get("harness_permission", {})
+            saved = mapping.get(project, {}) if isinstance(mapping, dict) else {}
+            return "full" if isinstance(saved, dict) and saved.get(agent) == "full" else "ask"
+
+    def _track(self, project, agent):
+        if not isinstance(agent, str) or not agent:
+            raise ValueError(_BAD_RUNTIME_PARAMS + "请提供成员名称")
+        _, agents = self._project(project)
+        if agent not in agents:
+            raise ValueError("找不到会话成员")
+        with self._lock:
+            self._keys.add((project, agent))
+        if self.pool.session(project, agent) is None:
+            saved = self._permission(project, agent)
+            if self.pool.permission(project, agent) != saved:
+                self.pool.set_permission(project, agent, saved)
+
+    def list(self, project):
+        ctx, agents = self._project(project)
+        rows = []
+        for agent, cfg in agents.items():
+            if _command_name(cfg.get("cmd")) not in ("claude", "codex", "agy", "dsh"):
+                continue
+            session = self.pool.session(project, agent)
+            resumable = getattr(session, "resumable", False)
+            if callable(resumable):
+                resumable = resumable()
+            rows.append({"agent": agent, "state": session.state() if session else "sleeping",
+                         "permission": self._permission(project, agent),
+                         "protocol": session.protocol if session else ("turn" if _command_name(cfg.get("cmd")) == "dsh" else "stream"),
+                         "resumable": bool(resumable) or
+                         (ctx.orch / "harness" / f"{agent}.jsonl").is_file()})
+        return rows
+
+    def start(self, project, agent, resume):
+        if type(resume) is not bool:
+            raise ValueError(_BAD_RUNTIME_PARAMS + "resume 必须是布尔值")
+        self._track(project, agent)
+        if self._pool_start is not None:
+            self._pool_start(project, agent, resume=resume)
+        else:
+            session = self.pool.session(project, agent)
+            if session is None or session.state() in ("sleeping", "exited"):
+                self._resume_request = (project, agent, resume)
+                if session is not None:
+                    session.resume_override = resume
+                try:
+                    self.pool.send(project, agent, _START_ONLY)
+                finally:
+                    self._resume_request = None
+        return {"state": self.pool.session(project, agent).state()}
+
+    def send(self, project, agent, text, mode):
+        if not isinstance(text, str) or mode not in ("send", "queue", "interrupt"):
+            raise ValueError(_BAD_RUNTIME_PARAMS + "消息或发送模式无效")
+        self._track(project, agent)
+        return {"ok": self.pool.send(project, agent, text, mode=mode)}
+
+    def decide(self, project, agent, request_id, decision, message="", answers=None):
+        if decision not in ("deny", "allow_once", "allow_session"):
+            raise ValueError(_BAD_RUNTIME_PARAMS + "确认选项无效")
+        session = self.pool.session(project, agent)
+        return {"ok": bool(session and session.decide(request_id, decision, message=message, answers=answers))}
+
+    def interrupt(self, project, agent):
+        session = self.pool.session(project, agent)
+        return {"ok": bool(session and session.interrupt())}
+
+    def stop(self, project, agent):
+        session = self.pool.session(project, agent)
+        if session is not None:
+            session.stop()
+        return {"ok": session is not None}
+
+    def set_permission(self, project, agent, permission):
+        if permission not in ("ask", "full"):
+            raise ValueError(_BAD_RUNTIME_PARAMS + "权限选项无效")
+        _, agents = self._project(project)
+        if agent not in agents:
+            raise ValueError("找不到会话成员")
+        app = self.state.app
+        with app._mutex, app._write_lock():
+            app._refresh()
+            app.data.setdefault("harness_permission", {}).setdefault(project, {})[agent] = permission
+            app._save()
+        restarted = self.pool.set_permission(project, agent, permission)
+        return {"ok": True, "restarted": restarted}
+
+    def events(self, project, agent, since):
+        if type(since) is not int or since < 0:
+            raise ValueError(_BAD_RUNTIME_PARAMS + "since 必须是非负整数")
+        session = self.pool.session(project, agent)
+        if session is None:
+            ctx, agents = self._project(project)
+            if agent not in agents or not (ctx.orch / "harness" / f"{agent}.jsonl").is_file():
+                return {"events": [], "seq": 0, "reset": since > 0}
+            session = self._factory(project, agent, self._permission(project, agent))
+        events, seq, reset = session.events_since(since)
+        return {"events": events, "seq": seq, "reset": reset}
+
+    def to_task(self, project, agent, title, body, lane=None, tier=None):
+        ctx, agents = self._project(project)
+        if (agent not in agents or not isinstance(title, str) or not title.strip()
+                or not isinstance(body, str) or (lane is not None and lane not in (*LANE_WORDS, "default"))
+                or (tier is not None and tier not in _TIER_NAMES)):
+            raise ValueError(_BAD_RUNTIME_PARAMS + "派活单参数无效")
+        title = " ".join(title.split())
+        slug = re.sub(r"[^\w-]+", "-", title.lower()).strip("-")[:40] or "task"
+        fields = [f"# 派活单：{title}"]
+        if lane:
+            fields.append(f"类型：{lane}")
+        if tier:
+            fields.append(f"档位：{tier}")
+        ctx.tasks.mkdir(parents=True, exist_ok=True)
+        path = ctx.tasks / f"{new_id()}-{slug}.md"
+        with path.open("x", encoding="utf-8") as output:
+            output.write("\n\n".join([*fields, body.rstrip()]) + "\n")
+        return {"path": ctx.rel(path)}
+
+    def _sessions(self):
+        with self._lock:
+            keys = tuple(self._keys)
+        for project, agent in keys:
+            session = self.pool.session(project, agent)
+            if session is not None:
+                yield project, agent, session
+
+    def active_count(self):
+        return sum(session.state() not in ("sleeping", "exited") for _, _, session in self._sessions())
+
+    def relay(self, bridge, closed: threading.Event):
+        cursors = {}
+        next_sweep = time.monotonic()
+        while not closed.wait(0.15):
+            try:
+                if time.monotonic() >= next_sweep:
+                    self.pool.sweep()
+                    next_sweep = time.monotonic() + 30
+                current = {}
+                for project, agent, session in self._sessions():
+                    key = project, agent
+                    previous, since = cursors.get(key, (None, 0))
+                    events, seq, reset = session.events_since(since)
+                    if previous != id(session) and (reset or seq < since):
+                        events, seq, _ = session.events_since(0)
+                    current[key] = id(session), seq
+                    for event in events:
+                        bridge.emit("harness.event", {"project": project, "agent": agent, "event": event})
+                cursors = current
+            except BrokenPipeError:
+                return
+            except Exception as exc:
+                runtime_log(f"转发会话事件失败：{exc}")
+
+
+def cmd_runtime(ctx: Ctx, a):
+    from runtime_bridge import Bridge
+
+    class RuntimeBridge(Bridge):
+        def _error(self, request_id, code, message):
+            if code == "failed" and message == _HARNESS_UNAVAILABLE:
+                code = "unavailable"
+            elif code == "failed" and message.startswith(_BAD_RUNTIME_PARAMS):
+                code, message = "bad_params", message.removeprefix(_BAD_RUNTIME_PARAMS)
+            super()._error(request_id, code, message)
+
+    def unavailable(**_):
+        raise RuntimeError(_HARNESS_UNAVAILABLE)
+
+    def close_choice(choice, remember):
+        if choice not in ("tray", "quit") or type(remember) is not bool:
+            raise ValueError(_BAD_RUNTIME_PARAMS + "关窗选项无效")
+        if remember:
+            state.app.update_settings({"close_behavior": choice})
+        return {"ok": True}
+
+    def quit_check():
+        return {"runs": supervisor.active_count(), "sessions": harness.active_count() if harness else 0}
+
+    stdout = sys.stdout
+    for stream in (sys.stdin, stdout):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
+    def write_line(line):
+        stdout.write(line)
+        stdout.flush()
+
+    with redirect_stdout(sys.stderr):
+        app = AppState()
+        ctx, port = _dashboard_target(ctx, app, a.port)
+        state = DashboardState(ctx, mode="desktop", app=app)
+        state._runtime_token = token = secrets.token_urlsafe(24)
+        srv, port = start_server(state, port)
+        supervisor = state.supervisor = RunSupervisor()
+        http = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1},
+                                name="orch-http", daemon=True)
+        http.start()
+        path = app.path.with_name("runtime.json")
+        published = False
+        harness = None
+        closed = threading.Event()
+        try:
+            try:
+                _publish_runtime(path, port, token)
+                published = True
+            except (OSError, subprocess.SubprocessError, ValueError, StopIteration) as exc:
+                runtime_log(f"无法发布运行时发现文件：{exc}")
+            try:
+                from harness import make_session
+                from harness.pool import SessionPool
+            except ImportError as exc:
+                runtime_log(f"{_HARNESS_UNAVAILABLE}：{exc}")
+            else:
+                harness = _RuntimeHarness(state, SessionPool, make_session)
+            methods = {"app.close_choice": close_choice, "app.quit_check": quit_check}
+            for name in _HARNESS_METHODS:
+                methods[f"harness.{name}"] = getattr(harness, name) if harness else unavailable
+            bridge = RuntimeBridge(write_line, methods)
+            bridge.emit("ready", {"port": port, "version": APP_VERSION})
+            if harness:
+                threading.Thread(target=harness.relay, args=(bridge, closed), name="orch-harness-events",
+                                 daemon=True).start()
+            bridge.serve(sys.stdin)
+        finally:
+            closed.set()
+            deadline = time.monotonic() + 2.9
+            if harness:
+                sessions = threading.Thread(target=harness.pool.stop_all, name="orch-close-sessions", daemon=True)
+                sessions.start()
+            if published:
+                _remove_runtime(path, token)
+            srv.shutdown()
+            srv.server_close()
+            supervisor.shutdown(max(0.0, deadline - time.monotonic()))
+            if harness:
+                sessions.join(max(0.0, deadline - time.monotonic()))
+
+
 def dashboard_html() -> str:
     """每次请求都重新读，改 dashboard.html 刷新页面就能看到。"""
     try:
@@ -3504,12 +4362,15 @@ def dashboard_html() -> str:
         return DASHBOARD_HTML
 
 
-DASHBOARD_HTML = resource_path("dashboard.html").read_text(encoding="utf-8")
+try:
+    DASHBOARD_HTML = resource_path("dashboard.html").read_text(encoding="utf-8")
+except FileNotFoundError:
+    DASHBOARD_HTML = ""
 
 
 # ───────────────────────── 命令行入口 ─────────────────────────
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="orch", description="多 agent 小总控 (ง •̀_•́)ง")
     p.add_argument("--version", action="version", version=f"orch {APP_VERSION}")
     p.add_argument("--root", help="项目根目录（默认：从当前目录向上找 agents.toml）")
@@ -3541,7 +4402,9 @@ def main():
     s.add_argument("--to", help="直接指定 agent（不走分道、不自动换人）")
     s.add_argument("--lane", choices=["complex", "simple", "research", "backend", "frontend"],
                    help="分道；不写就看派活单里的「类型：复杂/简单/调研」，没写类型就走 default 道")
-    s.add_argument("--fg", action="store_true", help="前台运行")
+    execution = s.add_mutually_exclusive_group()
+    execution.add_argument("--fg", action="store_true", help="前台运行")
+    execution.add_argument("--bg", action="store_false", dest="fg", help="后台运行（默认）")
 
     s = sub.add_parser("quota", help="查看各 agent 的额度状态")
     s.add_argument("--clear", metavar="AGENT", help="清除某个 agent 的「额度用完」记录")
@@ -3576,12 +4439,19 @@ def main():
     s.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
     s.add_argument("--desktop", action="store_true", help="打开桌面看板")
 
+    s = sub.add_parser("runtime", help="启动桌面运行时")
+    s.add_argument("--port", type=int)
+
     sub.metavar = "{" + ",".join(sub.choices) + "}"
     s = sub.add_parser("_worker")
     s.add_argument("id")
     sub.add_parser("_echo")
 
-    a = p.parse_args()
+    return p
+
+
+def main():
+    a = build_parser().parse_args()
     if a.cmd == "_echo":
         for i, line in enumerate(("试音开始", "正在派活", "正在写回执", "试音完成 ✓")):
             if i:
@@ -3593,7 +4463,7 @@ def main():
         "init": cmd_init, "doctor": cmd_doctor, "run": cmd_run, "plan": cmd_plan,
         "dispatch": cmd_dispatch, "review": cmd_review, "status": cmd_status,
         "logs": cmd_logs, "wait": cmd_wait, "stop": cmd_stop, "quota": cmd_quota,
-        "dashboard": cmd_dashboard, "clear": cmd_clear, "_worker": cmd_worker,
+        "dashboard": cmd_dashboard, "clear": cmd_clear, "runtime": cmd_runtime, "_worker": cmd_worker,
     }[a.cmd](ctx, a)
 
 

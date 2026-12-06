@@ -1,0 +1,23 @@
+{
+  "name": "orch-desk",
+  "version": "0.7.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.github.nitrobenzene05.orch",
+    "productName": "Orch",
+    "files": [
+      "*.js",
+      "preload.cjs",
+      "package.json",
+      "!dev-runtime-stub.py"
+    ]
+  }
+}

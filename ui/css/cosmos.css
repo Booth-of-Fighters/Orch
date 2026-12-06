@@ -1,0 +1,254 @@
+/* ── Claude 指挥席 ─────────────────────────── */
+:root{--commander-width:420px}
+#commander-toggle,.commander-controls button,.commander-chips button,.commander-card button,
+.commander-progress,#settings-dialog button,#settings-dialog select{
+  min-height:32px;border-color:var(--line-interactive)
+}
+#commander-toggle{flex:none;background:transparent;white-space:nowrap}
+#commander-toggle[aria-expanded="true"]{background:var(--accent-weak)}
+.commander-dot{
+  display:inline-block;width:6px;height:6px;margin-right:var(--space-1);
+  border-radius:50%;background:var(--char-claude);vertical-align:middle
+}
+.commander-pane{
+  grid-area:commander;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;
+  background:var(--reading-bg);border:1px solid var(--line-2);border-radius:var(--radius-md);
+}
+body:has(.has-commander) #scrim.open{pointer-events:none}
+.commander-head,.commander-chips,.commander-status{
+  flex:none;display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2);
+  background:var(--panel);
+}
+.commander-head{flex-wrap:wrap;min-height:56px;border-radius:var(--radius-md) var(--radius-md) 0 0}
+.commander-identity{flex:1 1 120px;min-width:0;line-height:1.5}
+.commander-identity h2,.commander-card h3,#settings-dialog h2{margin:0;font-size:16px;font-weight:500}
+.commander-project-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1)}
+#commander-project{min-width:0;color:var(--muted);overflow-wrap:anywhere}
+#commander-follow-current{min-height:24px;padding-inline:var(--space-1);font-size:11px;border-color:var(--line-interactive)}
+#commander-mini-status{display:none;color:var(--muted);font-variant-numeric:tabular-nums}
+.commander-controls,.commander-chips{display:flex;flex-wrap:wrap;gap:var(--space-1)}
+.commander-controls button,.commander-chips button{padding-inline:var(--space-2)}
+.commander-pane button:disabled,#settings-dialog :disabled{opacity:.55;cursor:default}
+.commander-pane button:active:not(:disabled),#settings-dialog button:active:not(:disabled){background:var(--accent-weak)}
+.commander-head,.commander-progress{border-bottom:1px solid var(--line-2)}
+.commander-status,.commander-chips{border-top:1px solid var(--line-2)}
+.commander-status{min-height:36px;color:var(--muted);font-variant-numeric:tabular-nums;border-radius:0 0 var(--radius-md) var(--radius-md)}
+.commander-status .commander-dot{flex:none;margin:0;background:var(--faint)}
+#commander-cancel-start{min-height:24px;margin-left:auto}
+.commander-pane[data-state="responding"] .commander-status .commander-dot{
+  background:var(--char-claude);animation:commander-pulse 2.4s ease-in-out infinite
+}
+@keyframes commander-pulse{50%{opacity:.45}}
+.commander-pane[data-state="awaiting_approval"] .commander-status,
+.commander-pane[data-state="awaiting_approval"] .commander-head{color:var(--warn)}
+.commander-pane[data-state="awaiting_approval"] .commander-head{border-bottom-color:var(--warn)}
+.commander-pane[data-state="awaiting_approval"] .commander-status .commander-dot{background:var(--warn);border-radius:0;transform:rotate(45deg)}
+.commander-progress{
+  position:relative;flex:none;text-align:left;border-radius:0;border-width:0 0 1px;
+  padding:var(--space-1) var(--space-2);background:var(--panel);font-variant-numeric:tabular-nums
+}
+.commander-body{position:relative;flex:1;min-height:0;min-width:0;display:flex;padding:var(--space-2)}
+#commander-term{flex:1;min-height:0;min-width:0;overflow:hidden}
+#commander-term .xterm{height:100%}
+#commander-term:focus-within{outline:2px solid var(--char-claude);outline-offset:2px}
+/* 聊天界面：结构是聊天，颜色和字体沿用两套主题的变量 */
+/* 指挥席正文区和终端一样，两套主题下都是深底（--reading-bg），所以这里把文字颜色固定成暮色那一套，晨曦主题下才读得清。 */
+#commander-chat{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:var(--space-2);
+  --text:#EEF0FA;--muted:#A7A9CC;--faint:#8185AC;--card:rgba(28,30,62,.82);--glass-line:rgba(201,193,236,.16);
+  --line-interactive:#7C84B2;--accent:#7FE3F0;--ok:#7CE4A8;--warn:#F6CB74;--bad:#FF6384;color:var(--text)}
+#commander-chat[hidden]{display:none}
+.chat-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;padding:6px 6px 12px}
+.chat-log:focus-visible{outline:2px solid var(--char-claude);outline-offset:-2px}
+.chat-msg{max-width:68ch;font-size:13px;line-height:1.7;color:var(--text);overflow-wrap:anywhere}
+.chat-user{align-self:flex-end;max-width:88%;padding:8px 12px;border-radius:14px 14px 4px 14px;white-space:pre-wrap;
+  background:color-mix(in srgb,var(--char-claude) 16%,var(--card));border:1px solid color-mix(in srgb,var(--char-claude) 38%,transparent)}
+.chat-claude p{margin:0 0 .7em}.chat-claude>:last-child{margin-bottom:0}
+.chat-claude ul,.chat-claude ol{margin:0 0 .7em;padding-left:1.4em}.chat-claude li{margin:.15em 0}
+.chat-heading{font-size:14px;font-weight:500;color:var(--text)}
+.chat-claude a{color:var(--accent);text-underline-offset:2px}
+.chat-claude code,.chat-tool summary code{font-family:"Cascadia Code",Consolas,monospace;font-size:12px;padding:1px 5px;border-radius:4px;
+  background:color-mix(in srgb,var(--text) 11%,transparent)}
+.chat-code{margin:0 0 .7em;padding:10px 12px;max-height:280px;overflow:auto;border-radius:8px;background:var(--reading-bg);color:#E8EAF6;
+  font-family:"Cascadia Code",Consolas,"Microsoft YaHei UI",monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-code code{padding:0;background:none;font-size:inherit;color:inherit}
+.chat-claude.is-draft::after{content:"";display:inline-block;width:7px;height:7px;margin-left:4px;border-radius:50%;background:var(--char-claude);animation:pulse 1.2s ease-in-out infinite}
+.chat-note{margin:0;align-self:center;max-width:60ch;font-size:12px;line-height:1.6;color:var(--muted);text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-note.is-error{color:var(--bad);text-align:left;align-self:stretch}
+.chat-tool{font-size:12px;color:var(--muted);border-left:2px solid var(--glass-line);padding-left:10px}
+.chat-tool summary{display:flex;align-items:center;gap:8px;min-height:26px;cursor:pointer;list-style:none}
+.chat-tool summary::-webkit-details-marker{display:none}
+.chat-tool summary::before{content:"▸";transition:transform 160ms var(--ease-out)}
+.chat-tool[open] summary::before{transform:rotate(90deg)}
+.chat-tool summary code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.chat-tool-verb{flex:none}.chat-tool-state{flex:none;margin-left:auto;color:var(--faint)}
+.chat-tool.is-orch{border-left-color:var(--accent)}.chat-tool.is-orch .chat-tool-verb{color:var(--accent)}
+.chat-tool.is-error{border-left-color:var(--bad)}.chat-tool.is-error .chat-tool-state{color:var(--bad)}
+.chat-tool .chat-code{margin:6px 0 4px}
+.chat-approval{padding:12px 14px;border:1px solid var(--warn);border-radius:10px;background:color-mix(in srgb,var(--warn) 9%,var(--card));font-size:13px;color:var(--text)}
+.chat-approval:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+.chat-approval h4{margin:0 0 6px;font-size:13px;font-weight:500;color:var(--warn)}
+.chat-approval-about{margin:0 0 8px;color:var(--muted);font-size:12px}
+.chat-reason{display:flex;flex-direction:column;gap:4px;margin:2px 0 10px;font-size:12px;color:var(--muted)}
+.chat-reason input,.chat-other{min-height:30px;padding:4px 8px;border:1px solid var(--line-interactive);border-radius:6px;background:var(--reading-bg);color:#E8EAF6;font:inherit}
+.chat-actions{display:flex;justify-content:flex-end;gap:8px}
+.chat-actions button{min-height:32px;padding:0 14px}
+.chat-approval.is-resolved{border-color:var(--glass-line);background:transparent}
+.chat-approval.is-resolved h4{color:var(--muted)}
+.chat-verdict{margin:6px 0 0;font-size:12px;color:var(--muted)}.chat-verdict.is-allow{color:var(--ok)}.chat-verdict.is-deny{color:var(--bad)}
+.chat-options{margin:0 0 10px;padding:0;border:0;display:flex;flex-direction:column;gap:6px}
+.chat-options legend{padding:0;margin-bottom:6px;line-height:1.6}
+.chat-options label{display:grid;grid-template-columns:auto 1fr;column-gap:8px;align-items:start;cursor:pointer}
+.chat-options small{grid-column:2;color:var(--muted);font-size:12px}
+.chat-form{flex:none;display:flex;align-items:flex-end;gap:8px}
+#chat-input{flex:1;min-width:0;min-height:38px;max-height:168px;resize:none;padding:8px 10px;border:1px solid var(--line-interactive);border-radius:10px;
+  background:var(--reading-bg);color:#E8EAF6;font:inherit;font-size:13px;line-height:1.55}
+#chat-input:focus-visible{outline:2px solid var(--char-claude);outline-offset:1px}
+.chat-form button{flex:none;min-height:38px;padding:0 16px}
+@media (prefers-reduced-motion:reduce){.chat-claude.is-draft::after{animation:none}.chat-tool summary::before{transition:none}}
+.commander-card{position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;overflow:auto;background:var(--reading-bg)}
+.commander-card-inner{display:grid;gap:var(--space-2);width:min(100%,400px);padding:var(--space-6) var(--space-4)}
+.commander-card p,#settings-dialog p{margin:0;color:var(--muted)}
+.commander-card code{font-family:var(--font-mono);color:var(--text);overflow-wrap:anywhere}
+.commander-card-actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-2)}
+.commander-resize{
+  position:absolute;z-index:2;top:0;bottom:0;right:-4px;width:6px;touch-action:none;cursor:col-resize
+}
+.commander-resize::after{content:"";position:absolute;inset:calc(50% - 16px) 2px;background:var(--line-interactive)}
+.commander-resize:hover::after,.commander-resize:focus-visible::after{background:var(--char-claude)}
+.commander-mini-avatar{display:none;width:40px;height:40px;border-radius:50%;overflow:hidden;background:var(--card);flex:none}
+.commander-mini-avatar img{width:100%;height:100%;object-fit:cover;object-position:50% 23%;transform:scale(1.7);transform-origin:50% 23%}
+.commander-controls button[aria-pressed="true"]{background:var(--accent-weak)}
+#commander-pin svg,#commander-lock svg{width:16px;height:16px;display:block}
+.commander-decision{
+  flex:none;font-size:11px;line-height:1.5;padding:0 6px;color:var(--warn);
+  border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);border-radius:999px;white-space:nowrap
+}
+.char-badge[data-console="awaiting_approval"]{color:var(--warn);border-color:var(--warn)}
+.char-bay.char-claude[data-console]::before{
+  box-shadow:inset -2px 0 0 var(--console-beam,var(--char-claude)),inset 0 0 24px color-mix(in srgb,var(--console-beam,var(--char-claude)) 26%,transparent);
+  opacity:var(--console-glow,.55)
+}
+.char-bay.char-claude[data-console="responding"]{--console-glow:1}
+.char-bay.char-claude[data-console="awaiting_approval"]{--console-beam:var(--warn);--console-glow:1}
+.char-bay.char-claude[data-console="awaiting_approval"] .char-indicator{color:var(--warn)}
+.char-bay.char-claude[data-console="listening"] .char-pose{transform:scale(1.015)}
+.char-bay.char-claude[data-console="listening"] .char-breath{animation-play-state:paused}
+.char-bay.char-claude[data-console="listening"] .char-bubble{opacity:0}
+#settings-dialog,#commander-restart-dialog{
+  width:min(560px,calc(100% - 32px));max-height:calc(100% - 32px);padding:var(--space-6);
+  color:var(--text);background:var(--overlay);border:1px solid var(--line-2);border-radius:var(--radius-md)
+}
+#settings-dialog::backdrop,#commander-restart-dialog::backdrop{background:var(--scrim-color)}
+#settings-form{display:grid;gap:var(--space-4)}
+.settings-field{display:grid;gap:var(--space-1);min-width:0}
+.settings-check{display:flex;align-items:center;gap:var(--space-2);min-height:32px}
+.settings-field select{font:inherit;color:var(--text);background:var(--card);border:1px solid;border-radius:var(--radius-sm);padding:var(--space-1) var(--space-2)}
+.settings-field input[type="range"]{width:100%;margin:0;accent-color:var(--accent)}
+.settings-width-field{grid-template-columns:max-content minmax(0,1fr);align-items:baseline;column-gap:var(--space-2)}
+.settings-width-field input{grid-column:1 / -1}
+#settings-width{font-variant-numeric:tabular-nums}
+.settings-actions{display:flex;justify-content:flex-end;gap:var(--space-2)}
+#settings-error{color:var(--bad)}
+@keyframes commander-enter{from{transform:translateX(calc(-2 * var(--motion-shift)));opacity:0}}
+@media (min-width:1200px){
+  .stage.has-commander{grid-template-columns:var(--rail-w) var(--commander-width) minmax(0,1fr) var(--rail-w);grid-template-areas:"left commander center right"}
+  .stage.has-commander.is-folded{grid-template-columns:var(--commander-width) minmax(0,1fr);grid-template-areas:"commander center"}
+  .stage.has-commander #commander-pane{z-index:21}
+  .stage.has-commander .workspace{display:flex;flex-direction:column}
+  .stage.has-commander .events-panel{flex:0 1 36%;min-height:96px}
+  .stage.has-commander .lanes{flex:1;grid-template-columns:repeat(2,minmax(0,1fr))}
+  body:has(.has-commander) .drawer{width:min(840px,calc(100% - var(--rail-w) - var(--commander-width) - 48px))}
+  body:has(.has-commander.is-folded) .drawer{width:min(840px,calc(100% - var(--commander-width) - 32px))}
+}
+@media (min-width:1200px) and (max-width:1439px){
+  .stage.has-commander:not(.is-folded){grid-template-columns:var(--rail-w) var(--commander-width) minmax(0,1fr);grid-template-areas:"left commander center"}
+  body:has(.has-commander) .char-badges:not([hidden]){display:flex;gap:var(--space-1)}
+  body:has(.has-commander) .char-badge{font-size:11px}
+  body:has(.has-commander) .char-badge:is(.char-claude,.char-gemini){display:none}
+  .stage.has-commander .character-deck:not(.is-open) #rail-right{display:none}
+  .stage.has-commander .character-deck.is-open #rail-right{
+    position:absolute;right:var(--space-4);top:var(--space-3);bottom:var(--space-3);width:var(--rail-w);z-index:8
+  }
+}
+@media (max-width:1199px){
+  .commander-pane{
+    position:fixed;z-index:15;top:var(--topbar-h);left:0;bottom:0;width:min(520px,92vw);
+    border-radius:0 var(--radius-md) var(--radius-md) 0;animation:commander-enter var(--dur-2) var(--ease-out)
+  }
+  .commander-resize{display:none}
+  .commander-pane.has-card .commander-body{min-height:64px}
+}
+@media (max-width:720px){
+  #commander-toggle{grid-area:2 / 6;padding-inline:var(--space-1)}
+  .topbar .counts{grid-area:2 / 1 / 3 / 4}
+  .topbar .sync{grid-area:2 / 4;justify-self:center}
+  .topbar .clock{grid-area:2 / 5;justify-self:center}
+  .topbar .sync-label,.topbar .count-full{display:none}
+  .topbar .count-short{display:inline}
+  .topbar .count b{font-size:18px}
+  .follow-toast{top:calc(var(--topbar-h) + var(--space-2))}
+}
+body.commander-window{height:100%;overflow:hidden}
+.commander-window > :not(.stage,.drawer,.scrim,.follow-toast,.toast,#settings-dialog,#commander-restart-dialog){display:none!important}
+.commander-window .stage{display:flex;padding:0;min-height:0}
+.commander-window .stage > :not(#commander-pane){display:none}
+.commander-window .commander-pane{position:relative;inset:auto;width:100%;border:0;border-radius:0;animation:none}
+.commander-window .commander-head,.commander-window .commander-status{border-radius:0}
+.commander-window .commander-mini-avatar{display:block}
+.commander-window #commander-project,.commander-window .commander-status > span{display:none}
+.commander-window #commander-mini-status{display:block}
+.commander-window .commander-pane[data-state="awaiting_approval"] #commander-mini-status{color:var(--warn)}
+.commander-window .commander-status:has(#commander-cancel-start[hidden]){display:none}
+.commander-window .commander-resize{display:none}
+@media (prefers-reduced-motion:reduce){
+  @keyframes commander-enter{from{opacity:0}}
+  .char-bay.char-claude[data-console="listening"] .char-pose{transform:none}
+  .commander-pane[data-state="responding"] .commander-status .commander-dot{animation:none}
+}
+/* ── 星穹、安装中心与工作层动效 ───────────────── */
+.ambient{
+  background:
+    radial-gradient(ellipse at 50% 112%,var(--horizon-peach),var(--horizon-gold) 24%,transparent 65%),
+    radial-gradient(ellipse at 48% 106%,var(--horizon-blush),transparent 57%),
+    radial-gradient(ellipse at 16% 28%,color-mix(in srgb,var(--nebula-a) 17%,transparent),transparent 58%),
+    radial-gradient(ellipse at 84% 53%,color-mix(in srgb,var(--nebula-b) 12%,transparent),transparent 55%),
+    linear-gradient(180deg,var(--sky-top),var(--sky-mid) 55%,var(--sky-horizon));
+}
+#starfield{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+.theme-snapshot{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+::view-transition-group(root),::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+#theme-toggle{width:32px;min-height:32px;padding:0;font-size:18px;flex:none;background:transparent}
+.logo,.count b,.welcome-mark{font-weight:300;font-variation-settings:normal;letter-spacing:-.02em}
+.clock,.card-time,.ev-time,.d-sub,.focus-d,.char-state,.install-elapsed{font-family:var(--font-ui);font-variant-numeric:tabular-nums}
+.lane-name,.panel-title,.flow-title,.d-title,.card-title:where(h2),.dialog-card > .card-title,
+#history-title,.doctor-summary h2,.first-run h2,.commander-identity h2,.commander-card h3,#settings-dialog h2{font-size:18px}
+.welcome h1,.welcome-mark{font-size:24px}
+.char-name{font-weight:250;font-variation-settings:normal;text-transform:uppercase;letter-spacing:.3em}
+.char-role{letter-spacing:.14em}
+.lanes,.events-panel,.threads,.lane.glass,.doctor-detail,.settings-group{background:var(--panel-work)}
+.lane.glass{background:transparent}
+.drawer,#commander-term,.commander-body,.commander-card{background:var(--reading-bg);color:var(--term-fg);color-scheme:dark}
+.drawer{background:var(--panel);color:var(--text);color-scheme:inherit}
+#d-body{color:var(--term-fg);color-scheme:dark}
+#d-body :is(.lg-key,.lg-note),.commander-card p{color:var(--term-muted)}
+.commander-card code{color:var(--term-fg)}
+.flow-wrap{backdrop-filter:none}
+.flow-wrap,.char-bay,.events-panel{
+  --corner:color-mix(in srgb,var(--accent) 32%,transparent);
+  background-image:
+    linear-gradient(var(--corner),var(--corner)),linear-gradient(var(--corner),var(--corner)),
+    linear-gradient(var(--corner),var(--corner)),linear-gradient(var(--corner),var(--corner)),
+    linear-gradient(var(--corner),var(--corner)),linear-gradient(var(--corner),var(--corner)),
+    linear-gradient(var(--corner),var(--corner)),linear-gradient(var(--corner),var(--corner)),var(--corner-surface,var(--glass));
+  background-size:6px 1px,1px 6px,6px 1px,1px 6px,6px 1px,1px 6px,6px 1px,1px 6px,100% 100%;
+  background-position:8px 8px,8px 8px,right 8px top 8px,right 8px top 8px,8px bottom 8px,8px bottom 8px,
+    right 8px bottom 8px,right 8px bottom 8px,center;
+  background-repeat:no-repeat;
+}
+.events-panel{background-color:transparent;--corner-surface:linear-gradient(var(--panel-work),var(--panel-work))}
+.card-time{color:var(--muted)}
+.focus-k,.acc-name,.th-cap b,.loose-row .lr-agent,.ev .an,.d-sub .run-agent{
+  color:color-mix(in srgb,var(--c,var(--muted)) var(--role-text-weight),var(--text));
+}
+#d-body,.install-log{font-size:13px}
+#d-body .lg-prefix{color:color-mix(in srgb,var(--c,var(--term-muted)) 56%,var(--term-fg))}

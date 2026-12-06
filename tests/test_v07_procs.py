@@ -70,6 +70,32 @@ class TestResolveCommand(unittest.TestCase):
             with self.assertRaises(self.procs.UnresolvedShim):
                 self.procs.resolve_command(["weird"])
 
+    def test_bundled_npm_cmd_uses_cli_entry(self):
+        shim = self.tmp / "npm.cmd"
+        shim.write_text(r'''SET "NPM_PREFIX_JS=%~dp0\node_modules\npm\bin\npm-prefix.js"
+SET "NPM_CLI_JS=%~dp0\node_modules\npm\bin\npm-cli.js"
+"%NODE_EXE%" "%NPM_CLI_JS%" %*
+''', encoding="utf-8")
+        script = self.tmp / "node_modules" / "npm" / "bin" / "npm-cli.js"
+        script.parent.mkdir(parents=True)
+        script.touch()
+        node = self.tmp / "node.exe"
+        node.touch()
+        with mock.patch.object(self.procs.shutil, "which", return_value=str(shim)):
+            self.assertEqual(self.procs.resolve_command(["npm", "install", "-g"]),
+                             [str(node), str(script.resolve()), "install", "-g"])
+
+    def test_npm_ps1_uses_basedir(self):
+        shim = self.tmp / "tool.ps1"
+        shim.write_text('& "$basedir/node.exe" "$basedir/tool.js" $args', encoding="utf-8")
+        script = self.tmp / "tool.js"
+        script.touch()
+        node = self.tmp / "node.exe"
+        node.touch()
+        with mock.patch.object(self.procs.shutil, "which", return_value=str(shim)):
+            self.assertEqual(self.procs.resolve_command(["tool", "--version"]),
+                             [str(node), str(script.resolve()), "--version"])
+
     def test_job_api_exists(self):
         job = self.procs.Job(kill_on_close=True)
         for name in ("add", "terminate", "close"):

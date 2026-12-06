@@ -13,7 +13,10 @@ sys.path.insert(0, str(ROOT))
 import desktop  # noqa: E402
 import orch  # noqa: E402
 
-HTML = (ROOT / "dashboard.html").read_text(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _ui import ui_source  # noqa: E402
+
+HTML = ui_source()
 CHAT_JS = HTML[HTML.index("/* ── 指挥席 · 聊天界面"):HTML.index("function scheduleCommanderPoll(")]
 
 
@@ -68,8 +71,8 @@ class PageTest(unittest.TestCase):
 
 class BackendTest(unittest.TestCase):
     def test_default_and_choices(self):
-        self.assertEqual(orch._SETTING_DEFAULTS["launch_claude"], "chat")
-        for value in ("chat", "embedded", "external", "manual"):
+        self.assertEqual(orch._SETTING_DEFAULTS["launch_claude"], "harness")
+        for value in ("harness", "external", "manual"):
             self.assertTrue(orch._valid_setting("launch_claude", value))
         self.assertFalse(orch._valid_setting("launch_claude", "auto-approve"))
 

@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="twilight">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>orch · 指挥台</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/ui/css/tokens.css">
+<link rel="stylesheet" href="/ui/css/base.css">
+<link rel="stylesheet" href="/ui/css/flow.css">
+<link rel="stylesheet" href="/ui/css/board.css">
+<link rel="stylesheet" href="/ui/css/dialogs.css">
+<link rel="stylesheet" href="/ui/css/bays.css">
+<link rel="stylesheet" href="/ui/css/cosmos.css">
+<link rel="stylesheet" href="/ui/css/motion.css">
+</head>
+<body>
+<div class="ambient" aria-hidden="true">
+  <span class="ambient-light char-claude"></span>
+  <span class="ambient-light char-gemini"></span>
+  <span class="ambient-light char-chatgpt"></span>
+  <span class="ambient-light char-deepseek"></span>
+</div>
+<canvas id="starfield" aria-hidden="true"></canvas>
+<header class="topbar glass">
+  <span class="logo"><img src="/assets/brand/icon-64.png" alt="" width="22" height="22" hidden onload="this.hidden=false" onerror="this.hidden=true">orch</span>
+  <span class="badge">指挥台</span>
+  <button class="proj" id="proj" type="button" aria-haspopup="dialog" aria-expanded="false" title="切换项目（Ctrl+K）">
+    <span class="proj-name" id="proj-name">未选择项目</span>
+    <span class="proj-lock" id="proj-lock" hidden>锁定</span>
+    <span class="commander-decision" id="proj-decision" hidden>◆ 待确认</span>
+    <span class="proj-caret">▾</span>
+  </button>
+  <span class="grow"></span>
+  <span class="sync" id="sync" title="每 1.5 秒同步"><span class="sync-dot"></span><span class="sync-label">同步</span></span>
+  <div class="counts" id="counts"></div>
+  <button class="screen-pill" id="screen-pill" type="button" hidden>
+    <span class="pill-dot" id="screen-dot" hidden></span><span id="screen-text">:8765</span>
+  </button>
+  <button class="pin-btn" id="pin-btn" type="button" hidden aria-pressed="false" title="置顶窗口">
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.6 1.6 14.4 6.4 12.5 8.3 10.9 7.9 7.6 11.2 7.9 12.9 6.4 14.4 1.6 9.6 3.1 8.1 4.8 8.4 8.1 5.1 7.7 3.5 9.6 1.6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.2 10.8 1.8 14.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+  </button>
+  <span class="clock" id="clock">--:--:--</span>
+  <button class="stage-toggle" id="stage-toggle" type="button" title="角色舞台（Alt+C）" aria-label="角色舞台" aria-pressed="true" aria-controls="character-deck"><span aria-hidden="true">◫</span> <span class="toggle-label">角色舞台</span></button>
+  <button id="commander-toggle" type="button" aria-expanded="false" aria-controls="commander-pane" title="打开或收起 Claude 指挥席（Ctrl+`）"><span class="commander-dot" aria-hidden="true"></span>指挥席</button>
+  <button id="theme-toggle" type="button" title="切换至晨曦星穹（亮色）" aria-label="切换至晨曦星穹（亮色）">☼</button>
+  <button class="more-toggle" id="more-toggle" type="button" aria-label="更多操作" aria-expanded="false" aria-controls="more-menu">⋯</button>
+</header>
+
+<div class="broadcast" id="broadcast">
+  <span class="bc-dot" id="bc-dot"></span>
+  <span class="bc-line"><span id="bc-text">星穹指挥台待命中 — 等待下一条指令</span></span>
+  <button id="flow-toggle" hidden>展开</button>
+  <div class="char-badges" id="char-badges" aria-label="角色状态">
+    <button class="char-badge char-claude" data-badge="claude" data-state="idle" type="button" aria-label="CLAUDE，待命" aria-expanded="false" aria-controls="character-deck">CL</button>
+    <button class="char-badge char-gemini" data-badge="gemini" data-state="idle" type="button" aria-label="GEMINI，待命" aria-expanded="false" aria-controls="character-deck">GM</button>
+    <button class="char-badge char-chatgpt" data-badge="chatgpt" data-state="idle" type="button" aria-label="CHATGPT，待命" aria-expanded="false" aria-controls="character-deck">GP</button>
+    <button class="char-badge char-deepseek" data-badge="deepseek" data-state="idle" type="button" aria-label="DEEPSEEK，待命" aria-expanded="false" aria-controls="character-deck">DS</button>
+  </div>
+</div>
+
+<section class="doctor-bar" id="doctor-bar" aria-labelledby="doctor-title" hidden>
+  <div class="doctor-summary">
+    <h2 id="doctor-title">环境自检</h2>
+    <span id="doctor-text" role="status"></span>
+  </div>
+  <div class="doctor-actions">
+    <button id="doctor-all" type="button" hidden>全部安装</button>
+    <button id="doctor-more" type="button" aria-expanded="false" aria-controls="doctor-detail">展开详情</button>
+    <button id="doctor-recheck" type="button">重新检测</button>
+    <button id="doctor-ignore" type="button">稍后再说</button>
+  </div>
+  <div class="doctor-detail expander" id="doctor-detail" data-collapsed inert>
+    <div><section aria-label="环境自检详情" id="doctor-tools"></section></div>
+  </div>
+</section>
+
+<main class="stage" id="stage">
+  <div class="character-deck" id="character-deck">
+    <aside class="rail" id="rail-left" aria-label="左侧角色">
+      <div class="char-bay glass char-claude" data-char="claude" data-state="idle">
+        <span class="bay-install" aria-hidden="true"><svg class="neon-tri" viewBox="0 0 76 76" fill="none"><path class="neon-tube" d="M35 10Q38 5 41 10L68 57Q71 62 65 62H11Q5 62 8 57Z"/><path class="neon-core" d="M35 10Q38 5 41 10L68 57Q71 62 65 62H11Q5 62 8 57Z"/><path class="neon-bang" d="M34 25H42L40 43H36ZM38 47L42 51L38 55L34 51Z"/><circle class="neon-spin" cx="38" cy="38" r="36"/></svg><span class="bay-install-title"></span><span class="bay-install-hint"></span></span>
+        <span class="char-art">
+          <span class="char-pose"><span class="char-parallax"><span class="char-breath"><span class="char-blink">
+            <span class="char-still is-current"><span class="char-fallback" aria-hidden="true"></span><img alt="" hidden><span class="char-glint" aria-hidden="true"></span></span>
+            <span class="char-still"><span class="char-fallback" aria-hidden="true"></span><img alt="" hidden><span class="char-glint" aria-hidden="true"></span></span>
+          </span></span></span></span>
+        </span>
+        <span class="char-bubble" aria-hidden="true"></span>
+        <span class="char-plate">
+          <span class="char-name">CLAUDE</span>
+          <span class="char-role">总指挥</span>
+          <span class="char-state"><span class="char-indicator" aria-hidden="true">○</span> <span class="char-status">待命</span></span>
+          <span class="char-detail" hidden></span>
+          <span class="char-task" hidden></span>
+          <span class="bay-actions" hidden><button type="button" data-bay-log>查看日志</button><button type="button" data-bay-retry hidden>重试安装</button></span>
+        </span>
+        <button class="bay-trigger" type="button" aria-label="查看角色"></button>
+      </div>
+      <div class="char-bay glass char-gemini" data-char="gemini" data-state="idle">
+        <span class="bay-install" aria-hidden="true"><svg class="neon-tri" viewBox="0 0 76 76" fill="none"><path class="neon-tube" d="M35 10Q38 5 41 10L68 57Q71 62 65 62H11Q5 62 8 57Z"/><path class="neon-core" d="M35 10Q38 5 41 10L68 57Q71 62 65 62H11Q5 62 8 57Z"/><path class="neon-bang" d="M34 25H42L40 43H36ZM38 47L42 51L38 55L34 51Z"/><circle class="neon-spin" cx="38" cy="38" r="36"/></svg><span class="bay-install-title"></span><span class="bay-install-hint"></span></span>
+        <span class="char-art">
+          <span class="char-pose"><span class="char-parallax"><span class="char-breath"><span class="char-blink">
+            <span class="char-still is-current"><span class="char-fallback" aria-hidden="true"></span><img alt="" hidden><span class="char-glint" aria-hidden="true"></span></span>
+            <span class="char-still"><span class="char-fallback" aria-hidden="true"></span><img alt="" hidden><span class="char-glint" aria-hidden="true"></span></span>
+          </span></span></span></span>
+        </span>
+        <span class="char-bubble" aria-hidden="true"></span>
+        <span class="char-plate">
+          <span class="char-name">GEMINI</span>
+          <span class="char-role">副指挥</span>
+          <span class="char-state"><span class="char-indicator" aria-hidden="true">○</span> <span class="char-status">待命</span></span>
+          <span class="char-detail" hidden></span>
+          <span class="char-task" hidden></span>
+          <span class="bay-actions" hidden><button type="button" data-bay-log>查看日志</button><button type="button" data-bay-retry hidden>重试安装</button></span>
+        </span>
+        <button class="bay-trigger" type="button" aria-label="查看角色"></button>
+      </div>
+    </aside>
+    <aside class="rail" id="rail-right" aria-label="右侧角色">
+      <div class="char-bay glass char-chatgpt" data-char="chatgpt" data-state="idle">
+        <span class="bay-install" aria-hidden="true"><svg class="neon-tri" viewBox="0 0 76 76" fill="none"><path class="neon-tube" d="M35 10Q38 5 41 10L68 57Q71 62 65 62H11Q5 62 8 57Z"/><path class="neon-core" d="M35 10Q38 5 41 10L68 57Q71 62 65 62H11Q5 62 8 57Z"/><path class="neon-bang" d="M34 25H42L40 43H36ZM38 47L42 51L38 55L34 51Z"/><circle class="neon-spin" cx="38" cy="38" r="36"/></svg><span class="bay-install-title"></span><span class="bay-install-hint"></span></span>
+        <span class="char-art">
+          <span class="char-pose"><span class="char-parallax"><span class="char-breath"><span class="char-blink">
+            <span class="char-still is-current"><span class="char-fallback" aria-hidden="true"></span><img alt="" hidden><span class="char-glint" aria-hidden="true"></span></span>
+            <span class="char-still"><span class="char-fallback" aria-hidden="true"></span><img alt="" hidden><span class="char-glint" aria-hidden="true"></span></span>
+          </span></span></span></span>
+        </span>
+        <span class="char-bubble" aria-hidden="true"></span>
+        <span class="char-plate">
+          <span class="char-name">CHATGPT</span>
+          <span class="char-role">执行·优先</span>
+          <span class="char-state"><span class="char-indicator" aria-hidden="true">○</span> <span class="char-status">待命</span></span>
+          <span class="char-detail" hidden></span>
+          <span class="char-task" hidden></span>
+          <span class="bay-actions" hidden><button type="button" data-bay-log>查看日志</button><button type="button" data-bay-retry hidden>重试安装</button></span>
+        </span>
+        <button class="bay-trigger" type="button" aria-label="查看角色"></button>
+      </div>
+      <div class="char-bay glass char-deepseek" data-char="deepseek" data-state="idle">
+        <span class="bay-install" aria-hidden="true"><svg class="neon-tri" viewBox="0 0 76 76" fill="none"><path class="neon-tube" d="M35 10Q38 5 41 10L68 57Q71 62 65 62H11Q5 62 8 57Z"/><path class="neon-core" d="M35 10Q38 5 41 10L68 57Q71 62 65 62H11Q5 62 8 57Z"/><path class="neon-bang" d="M34 25H42L40 43H36ZM38 47L42 51L38 55L34 51Z"/><circle class="neon-spin" cx="38" cy="38" r="36"/></svg><span class="bay-install-title"></span><span class="bay-install-hint"></span></span>
+        <span class="char-art">
+          <span class="char-pose"><span class="char-parallax"><span class="char-breath"><span class="char-blink">
+            <span class="char-still is-current"><span class="char-fallback" aria-hidden="true"></span><img alt="" hidden><span class="char-glint" aria-hidden="true"></span></span>
+            <span class="char-still"><span class="char-fallback" aria-hidden="true"></span><img alt="" hidden><span class="char-glint" aria-hidden="true"></span></span>
+          </span></span></span></span>
+        </span>
+        <span class="char-bubble" aria-hidden="true"></span>
+        <span class="char-plate">
+          <span class="char-name">DEEPSEEK</span>
+          <span class="char-role">执行·后备</span>
+          <span class="char-state"><span class="char-indicator" aria-hidden="true">○</span> <span class="char-status">待命</span></span>
+          <span class="char-detail" hidden></span>
+          <span class="char-task" hidden></span>
+          <span class="bay-actions" hidden><button type="button" data-bay-log>查看日志</button><button type="button" data-bay-retry hidden>重试安装</button></span>
+        </span>
+        <button class="bay-trigger" type="button" aria-label="查看角色"></button>
+      </div>
+    </aside>
+  </div>
+  <section class="commander-pane" id="commander-pane" aria-labelledby="commander-title" hidden>
+    <header class="commander-head">
+      <span class="commander-mini-avatar" aria-hidden="true"><img id="commander-avatar" alt="" hidden></span>
+      <div class="commander-identity">
+        <h2 id="commander-title">指挥席</h2>
+        <div class="commander-project-row">
+          <span id="commander-project"></span>
+          <button id="commander-follow-current" type="button" hidden>切回当前</button>
+        </div>
+        <span id="commander-mini-status" role="status"></span>
+      </div>
+      <div class="commander-controls" id="commander-controls" hidden>
+        <button id="commander-pin" type="button" aria-pressed="false" aria-label="置顶窗口" title="置顶窗口" hidden>
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.6 1.6 14.4 6.4 12.5 8.3 10.9 7.9 7.6 11.2 7.9 12.9 6.4 14.4 1.6 9.6 3.1 8.1 4.8 8.4 8.1 5.1 7.7 3.5 9.6 1.6ZM5.2 10.8 1.8 14.2" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="commander-lock" type="button" aria-pressed="false" aria-label="锁定项目" title="锁定项目" hidden>
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.3"/></svg>
+        </button>
+        <button id="commander-window" type="button">拆出副窗</button>
+        <button id="commander-external" type="button">在终端打开</button>
+        <button id="commander-restart" type="button">重启会话</button>
+        <button id="commander-hide" type="button">收起</button>
+      </div>
+    </header>
+    <button class="commander-progress" id="commander-progress" type="button" hidden></button>
+    <div class="commander-body">
+      <div id="commander-term" aria-label="Claude 终端" hidden></div>
+      <div id="commander-chat" hidden>
+        <div class="chat-log" id="chat-log" role="log" aria-live="polite" aria-label="和 Claude 的对话" tabindex="0"></div>
+        <form class="chat-form" id="chat-form">
+          <textarea id="chat-input" rows="1" aria-label="给 Claude 发消息" placeholder="给 Claude 发消息（Enter 发送，Shift+Enter 换行）"></textarea>
+          <button id="chat-stop" type="button" hidden>停止</button>
+          <button class="btn-primary" id="chat-send" type="submit">发送</button>
+        </form>
+      </div>
+      <div class="commander-card" id="commander-card">
+        <div class="commander-card-inner">
+          <h3 id="commander-card-title" hidden></h3>
+          <p id="commander-card-copy">在桌面版里使用指挥席</p>
+          <code id="commander-card-command" hidden></code>
+          <div class="commander-card-actions" id="commander-card-actions" hidden></div>
+        </div>
+      </div>
+    </div>
+    <div class="commander-chips" id="commander-chips" aria-label="快捷指令" hidden>
+      <button type="button" data-command="请按 CLAUDE.md 工作流为以下需求出方案：" title="填入输入框，不自动发送">规划新需求</button>
+      <button type="button" data-command="运行 orch status 汇报当前进度" data-submit title="立即发送：运行 orch status 汇报当前进度">查看进度</button>
+      <button type="button" data-command="请验收最近交付的单" title="填入输入框，不自动发送">验收</button>
+      <button type="button" data-command="/compact" data-submit title="立即发送：/compact">压缩上下文</button>
+    </div>
+    <footer class="commander-status">
+      <span class="commander-dot" aria-hidden="true"></span>
+      <span id="commander-status" role="status">待命</span>
+      <button id="commander-cancel-start" type="button" hidden>停止启动</button>
+    </footer>
+    <div class="commander-resize" id="commander-resize" role="separator" aria-label="调整指挥席宽度" aria-orientation="vertical"
+         aria-valuemin="360" aria-valuemax="640" aria-valuenow="420" tabindex="0"></div>
+  </section>
+  <div class="console">
+<div class="flow-fold" id="flow-fold"><div class="flow-clip">
+<section class="flow-wrap glass" id="flow-wrap">
+  <div class="flow-title">协作流转</div>
+  <ol class="flow-steps" id="flow-steps" aria-label="这一轮走到哪一步">
+    <li data-step="need">需求</li><li data-step="plan">方案</li><li data-step="decide">裁定</li><li data-step="dispatch">派活</li><li data-step="accept">验收</li><li data-step="review">审查</li>
+  </ol>
+  <div class="flow-tools">
+    <div class="seg" id="mode-seg">
+      <button data-mode="live">实时</button><button data-mode="stats">统计</button>
+    </div>
+    <button class="ghost" id="collapse">收起</button>
+  </div>
+  <svg id="flow" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid meet" role="img" aria-label="协作流转"></svg>
+</section>
+</div></div>
+
+<section class="first-run" id="first-run" aria-labelledby="first-run-title" hidden>
+  <h2 id="first-run-title">指挥台已就位，来跑第一次试音 (ง •̀_•́)ง</h2>
+  <ol>
+    <li>
+      <h3>3 秒无消耗试音</h3>
+      <p>看角色从「工作中」切到「交付」，并在事件流里查看试音记录。</p>
+      <button class="btn-primary" id="first-run-selftest" type="button">跑一次连通试音</button>
+    </li>
+    <li>
+      <h3>开始真正的 AI 协作</h3>
+      <p>在项目目录打开终端运行 <code>claude</code>，直接说你的需求——<code>CLAUDE.md</code> 已自动写好分工，Claude 会自己调用 <code>orch plan</code> 和 <code>orch dispatch</code>。</p>
+      <div class="first-run-actions">
+        <button id="first-run-copy" type="button">复制启动命令</button>
+        <button id="first-run-reveal" type="button" hidden>打开项目目录</button>
+      </div>
+    </li>
+    <li>
+      <h3>自定义成员</h3>
+      <p>想换模型或增删角色，直接编辑项目里的 <code>agents.toml</code>。</p>
+      <button id="first-run-config" type="button" hidden>打开 agents.toml</button>
+    </li>
+  </ol>
+</section>
+
+<div class="workspace">
+  <div class="board">
+    <div class="board-bar">
+      <div class="seg" id="view-seg" role="group" aria-label="看板怎么分组">
+        <button type="button" data-view="agents">按成员</button><button type="button" data-view="tasks">按任务</button>
+      </div>
+      <span class="board-hint" id="view-hint"></span>
+      <button type="button" class="board-action" id="accounts-open" aria-haspopup="dialog" aria-controls="accounts-dialog">账号与额度</button>
+    </div>
+    <div class="lanes" id="lanes"></div>
+    <div class="threads glass" id="threads" hidden></div>
+  </div>
+  <aside class="events-panel glass">
+    <div class="panel-title">事件流</div>
+    <div class="events" id="events"></div>
+  </aside>
+</div>
+  </div>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-hidden="true" inert>
+  <div class="dh">
+    <div class="info">
+      <div class="d-title" id="d-title"></div>
+      <div class="d-sub" id="d-sub"></div>
+    </div>
+    <div class="dh-actions">
+      <button id="d-copy">复制</button>
+      <button id="d-bottom" hidden>回到底部</button>
+      <button id="d-stop" class="danger">中止任务</button>
+      <button id="d-close">关闭</button>
+    </div>
+  </div>
+  <div class="tabs" id="d-tabs"></div>
+  <pre id="d-body"></pre>
+</aside>
+
+<div class="follow-toast" id="follow-toast">
+  <span id="follow-text">已随桌面切换至「」</span>
+  <button id="follow-lock" type="button">锁定原项目</button>
+</div>
+
+<div class="popover" id="screen-pop" role="dialog" aria-label="网页副屏" hidden>
+  <div class="pop-title">网页副屏已就绪</div>
+  <div class="pop-desc" id="pop-desc">仅限本机访问，与桌面指挥台实时同步。当前在线副屏：0 个</div>
+  <div class="pop-actions">
+    <button id="pop-open" type="button">在浏览器打开</button>
+    <button id="pop-copy" type="button">复制地址</button>
+  </div>
+  <div class="pop-sync"><span id="pop-sync">副屏默认跟随当前项目，切换时可在浏览器单独锁定。</span></div>
+</div>
+
+<div class="welcome" id="welcome" hidden>
+  <div class="welcome-inner">
+    <div class="welcome-mark"><img src="/assets/brand/icon-256.png" alt="orch" width="64" height="64" hidden onload="this.hidden=false" onerror="this.hidden=true"><span>orch</span></div>
+    <h1>选一座项目，点亮你的协作星图</h1>
+    <p class="welcome-sub" id="welcome-sub">打开已有 agents.toml 的目录，或选新文件夹现场初始化。还没装 AI 工具也没关系，进入后点一下就能自动装好。</p>
+    <div class="welcome-actions">
+      <button class="btn-primary" id="welcome-pick" type="button" hidden>选择项目目录</button>
+      <button id="welcome-demo" type="button">打开示例项目（免配置试音）</button>
+    </div>
+    <button class="ghost" id="welcome-copy" type="button" title="orch init &amp;&amp; orch dashboard" hidden>复制初始化命令</button>
+    <div class="recent" id="welcome-recent"></div>
+  </div>
+</div>
+
+<div class="state-layer" id="state-card" hidden>
+  <div class="dialog-card state-card" role="alertdialog" aria-labelledby="state-title">
+    <div class="card-title" id="state-title"></div>
+    <p class="card-desc" id="state-desc"></p>
+    <div class="card-actions" id="state-actions"></div>
+  </div>
+</div>
+
+<div class="palette-layer" id="palette" hidden>
+  <div class="palette-card" role="dialog" aria-modal="true" aria-label="切换项目">
+    <input class="palette-search" id="palette-search" type="text" autocomplete="off" spellcheck="false" placeholder="搜索最近项目……">
+    <div class="palette-list" id="palette-list"></div>
+    <div class="palette-foot">
+      <button id="palette-open" type="button">打开其他目录…</button>
+      <button id="palette-clean" type="button">清理失效路径</button>
+      <button id="palette-unlock" type="button" hidden>解除锁定</button>
+      <span class="grow"></span>
+      <span class="card-note" id="palette-hint" hidden>在桌面版里可以打开新目录。</span>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-layer" id="init-card" hidden>
+  <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="init-title">
+    <div class="card-title" id="init-title">「」还没有初始化 orch</div>
+    <p class="card-desc">将在目录中生成 agents.toml、tasks/_TEMPLATE.md，并在 CLAUDE.md 和 .gitignore 中追加工作流配置。不会改动其他已有文件。</p>
+    <div class="card-actions">
+      <button class="btn-primary" id="init-confirm" type="button">初始化并进入</button>
+      <button id="init-other" type="button">换个目录</button>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-layer" id="accounts-dialog" hidden>
+  <div class="dialog-card accounts-card" role="dialog" aria-modal="true" aria-labelledby="accounts-title">
+    <div class="accounts-head">
+      <div class="card-title" id="accounts-title">账号与额度</div>
+      <button class="ghost" id="accounts-close" type="button">关闭</button>
+    </div>
+    <div id="accounts-body"></div>
+    <p class="card-desc">orch 不保存密码、令牌或 key。登录走各家官方流程；key 只从环境变量读取，这里只显示末 4 位。</p>
+    <div class="acc-foot">
+      <button id="accounts-refresh" type="button">重新检测</button>
+      <span class="acc-checked" id="accounts-checked"></span>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-layer" id="close-dialog" hidden>
+  <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="close-title">
+    <div class="card-title" id="close-title">关闭窗口后要保留指挥台吗？</div>
+    <p class="card-desc" id="close-desc">收进系统托盘后，本地服务（127.0.0.1:8765）、任务通知与当前 Claude 会话都会保持运行。后台已派出的 agent 无论选哪项都不会中断。</p>
+    <label class="check-line"><input type="checkbox" id="close-remember"> 记住这次选择</label>
+    <div class="card-actions">
+      <button class="btn-primary" id="close-tray" type="button">收进托盘</button>
+      <button id="close-quit" type="button">直接退出</button>
+      <button class="ghost" id="close-cancel" type="button">取消</button>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-layer" id="quit-dialog" hidden>
+  <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="quit-title">
+    <div class="card-title" id="quit-title">退出 orch？</div>
+    <p class="card-desc" id="quit-desc"></p>
+    <div class="card-actions">
+      <button class="btn-primary" id="quit-yes" type="button">退出</button>
+      <button id="quit-tray" type="button" hidden>收进托盘</button>
+      <button id="quit-no" type="button">取消</button>
+    </div>
+  </div>
+</div>
+
+<div class="popover" id="more-menu" role="group" tabindex="-1" aria-label="更多操作" hidden>
+  <button class="more-item" id="settings-menu-item" type="button" aria-haspopup="dialog" aria-controls="settings-dialog">指挥台设置…</button>
+  <button class="more-item" id="install-menu-item" type="button" aria-controls="doctor-bar" hidden>环境自检</button>
+  <button class="more-item" id="history-menu-item" type="button" aria-haspopup="dialog" aria-controls="history-dialog" aria-describedby="history-menu-note" disabled>清空历史记录…</button>
+  <div class="more-note" id="history-menu-note" role="status"></div>
+  <button class="more-item" id="glass-tilt" type="button" hidden>启用倾斜反光</button>
+</div>
+
+<dialog id="history-dialog" aria-labelledby="history-title" aria-describedby="history-description">
+  <h2 id="history-title">清空历史记录？</h2>
+  <p class="card-desc" id="history-description"></p>
+  <p id="history-feedback" role="status" hidden></p>
+  <div class="history-actions">
+    <button id="history-cancel" type="button" autofocus>取消</button>
+    <button id="history-clear" type="button">清空历史</button>
+  </div>
+</dialog>
+
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <form id="settings-form">
+    <h2 id="settings-title">指挥台设置</h2>
+    <div class="settings-field">
+      <label class="settings-check"><input type="checkbox" name="restore_last_project" aria-describedby="settings-restore-help">启动时恢复上次项目</label>
+      <p id="settings-restore-help">打开 orch 自动载入上次关闭前的项目目录。</p>
+    </div>
+    <label class="settings-field">打开项目后启动 Claude
+      <select name="launch_claude">
+        <option value="chat">聊天界面（推荐）</option>
+        <option value="embedded">内置终端</option>
+        <option value="external">外部 Windows Terminal</option>
+        <option value="manual">手动启动</option>
+      </select>
+    </label>
+    <label class="settings-check"><input type="checkbox" name="console_resume">启动时继续上次对话</label>
+    <label class="settings-field">关闭主窗口时
+      <select name="close_behavior">
+        <option value="ask">每次询问</option>
+        <option value="tray">收进托盘保活</option>
+        <option value="quit">直接退出</option>
+      </select>
+    </label>
+    <div class="settings-field">
+      <label class="settings-check"><input type="checkbox" name="autostart_tray" aria-describedby="settings-tray-help">登录 Windows 时自动启动服务</label>
+      <p id="settings-tray-help">开机静默驻留系统托盘并启动本地看板服务，不自动弹窗，也不自动唤醒 Claude。</p>
+    </div>
+    <div class="settings-field settings-width-field">
+      <label for="settings-console-width">指挥席宽度</label>
+      <output id="settings-width" for="settings-console-width"></output>
+      <input id="settings-console-width" type="range" name="console_width" min="360" max="640" step="1">
+    </div>
+    <fieldset class="settings-group">
+      <legend>外观与性能</legend>
+      <div class="settings-field" role="group" aria-labelledby="theme-label">
+        <span id="theme-label">星穹视觉</span>
+        <div class="settings-options"><label><input type="radio" name="theme" value="twilight" checked>暮色星穹（默认）</label><label><input type="radio" name="theme" value="lumen">晨曦星穹</label></div>
+      </div>
+      <div class="settings-field" role="group" aria-labelledby="starfield-label">
+        <span id="starfield-label">代码星图背景</span>
+        <div class="settings-options"><label><input type="radio" name="starfield" value="dynamic" checked>动态漂浮（自动省电）</label><label><input type="radio" name="starfield" value="static">静态星图</label><label><input type="radio" name="starfield" value="off">关闭</label></div>
+      </div>
+      <div class="settings-field" role="group" aria-labelledby="vram-label" aria-describedby="vram-help">
+        <span id="vram-label">显存占用</span>
+        <div class="settings-options"><label><input type="radio" name="vram" value="standard" checked>标准（默认）</label><label><input type="radio" name="vram" value="saver">省显存</label></div>
+        <p id="vram-help">省显存：泳道、任务视图和事件流不再模糊背景，星图按 100% 分辨率绘制。观感略有变化，文字一样清楚。</p>
+      </div>
+    </fieldset>
+    <div class="settings-field">
+      <label class="settings-check"><input class="settings-switch" type="checkbox" role="switch" name="auto_model" aria-describedby="auto-model-help auto-model-off">自动按任务大小选模型</label>
+      <p id="auto-model-help">开启后，Claude 写派活单时会标注任务档位（轻 / 中 / 重），orch 按档位自动为各 AI 切换刚好够用的模型与推理强度，节省 token 和账号额度。</p>
+      <div class="expander" id="auto-model-off" data-collapsed inert><div><p>已关闭 · 始终使用 agents.toml 里各角色默认配置的模型。</p></div></div>
+    </div>
+    <div class="settings-field">
+      <button id="tier-guide-toggle" type="button" aria-expanded="false" aria-controls="tier-guide">当前档位映射（可在 agents.toml 自定义）</button>
+      <div class="expander" id="tier-guide" data-collapsed inert><div><dl class="tier-guide">
+        <div><dt>轻量（<code>light</code>）</dt><dd>改文案、小修补、简单脚本 → 低消耗快速模型 · 低推理强度</dd></div>
+        <div><dt>标准（<code>standard</code>）</dt><dd>常规功能开发、单模块重构、补测试 → 均衡模型 · 中推理强度</dd></div>
+        <div><dt>重载（<code>heavy</code>）</dt><dd>架构设计、复杂逻辑、跨模块排障 → 旗舰模型 · 高推理强度</dd></div>
+      </dl></div></div>
+    </div>
+    <p id="settings-error" role="status" hidden></p>
+    <div class="settings-actions">
+      <button id="settings-cancel" type="button" autofocus>取消</button>
+      <button class="btn-primary" id="settings-save" type="submit">保存设置</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="commander-restart-dialog" aria-labelledby="commander-restart-title">
+  <h2 id="commander-restart-title" class="card-title">重启 Claude 会话？</h2>
+  <p class="card-desc">将结束当前 Claude 会话并开启新会话。之前的对话记录仍会保存在本地。</p>
+  <div class="settings-actions">
+    <button id="commander-restart-cancel" type="button" autofocus>取消</button>
+    <button class="btn-primary" id="commander-restart-confirm" type="button">重启会话</button>
+  </div>
+</dialog>
+
+<div class="toast" id="undo-toast" hidden>
+  <span id="undo-text" role="status"></span>
+  <button id="history-undo" type="button">撤销</button>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="/ui/js/app.js"></script>
+<script src="/ui/js/commander.js"></script>
+<script src="/ui/js/settings.js"></script>
+<script src="/ui/js/board.js"></script>
+<script src="/ui/js/flow.js"></script>
+<script src="/ui/js/dialogs.js"></script>
+<script src="/ui/js/install.js"></script>
+<script src="/ui/js/bays.js"></script>
+<script src="/ui/js/cosmos.js"></script>
+</body>
+</html>

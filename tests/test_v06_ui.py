@@ -11,7 +11,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-HTML = (ROOT / "dashboard.html").read_text(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _ui import ui_source  # noqa: E402
+
+HTML = ui_source()
 CSS = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", HTML, re.S))
 
 

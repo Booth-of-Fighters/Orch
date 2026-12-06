@@ -1,0 +1,259 @@
+.tier-badge{color:var(--accent);border-color:var(--line-interactive)}
+.dialog-card,.palette-card,#history-dialog,#settings-dialog,#commander-restart-dialog{
+  background:var(--panel-work);border-color:var(--line-interactive)
+}
+button,select,input[type="checkbox"],input[type="radio"]{accent-color:var(--accent)}
+button{border-color:var(--line-interactive)}
+button:not(:disabled){transition:transform 100ms var(--ease-in),filter 100ms var(--ease-in),opacity 100ms var(--ease-in),border-color 120ms var(--ease-out),background-color 120ms var(--ease-out)}
+button:not(:disabled):hover{filter:brightness(var(--button-hover-light,1.09));transition-duration:120ms;transition-timing-function:var(--ease-out)}
+[data-theme="lumen"]{--button-hover-light:.96}
+button:not(:disabled):active{transform:scale(.97)}
+.card,.ev{transition:opacity 100ms var(--ease-in),transform 100ms var(--ease-in),filter 100ms var(--ease-in)}
+.card:hover,.ev:hover{filter:brightness(var(--button-hover-light,1.09));transition-duration:120ms;transition-timing-function:var(--ease-out)}
+.card:active,.ev:active{transform:scale(.99)}
+.seg,.tabs{position:relative;isolation:isolate}
+.seg{border-color:var(--line-interactive)}
+.seg button.on{background:transparent}
+.tabs button.on{border-bottom-color:transparent}
+.seg-marker{position:absolute;z-index:-1;pointer-events:none;left:0;top:0;border-radius:999px;background:var(--accent-weak);transform-origin:top left}
+.tabs .seg-marker{z-index:auto;top:auto;bottom:0;height:2px;background:var(--accent)}
+.flow-fold,.expander{display:grid;grid-template-rows:1fr;opacity:1;transform:none;
+  transition:grid-template-rows 240ms var(--ease-out),opacity 240ms var(--ease-out),transform 240ms var(--ease-out)}
+.flow-fold > .flow-clip,.expander > div{min-height:0;overflow:hidden}
+.flow-fold{flex:none}
+.flow-fold.collapsed,.expander[data-collapsed]{grid-template-rows:0fr;opacity:0;transform:translateY(-6px);pointer-events:none;
+  transition:grid-template-rows 180ms var(--ease-in),opacity 180ms var(--ease-in),transform 180ms var(--ease-in)}
+.doctor-detail{padding:0;overflow:hidden;max-height:none}
+.doctor-detail > div > section{max-height:50vh;overflow:auto;overscroll-behavior:contain;padding:var(--space-4)}
+.doctor-detail[data-collapsed]{border-color:transparent}
+.doctor-bar{z-index:9}
+.doctor-detail h3{font-size:13px;margin:var(--space-3) 0 var(--space-1)}
+.doctor-detail h3:first-child{margin-top:0}
+.doctor-detail .d-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:var(--space-1) var(--space-3);align-items:center}
+.doctor-guide{gap:var(--space-2)}
+.install-dot{width:7px;height:7px;border-radius:50%;background:var(--warn);align-self:center}
+.install-dot[data-ok]{background:var(--ok)}
+.install-dot[data-busy]{background:var(--accent)}
+.install-version{font-size:11px;color:var(--muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.install-progress,.install-dependency{grid-column:1/-1;margin:0!important;color:var(--muted)}
+.install-log{margin:var(--space-1) 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.55 var(--font-mono);color:var(--term-fg);background:var(--reading-bg);padding:var(--space-2);border-radius:var(--radius-sm)}
+.settings-group{min-width:0;display:grid;gap:var(--space-3);margin:0;padding:var(--space-3);border:1px solid var(--line-interactive);border-radius:var(--radius-md)}
+.settings-group legend{padding:0 var(--space-1);font-size:13px;font-weight:500}
+.settings-options{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-3)}
+.settings-options label{display:inline-flex;align-items:center;gap:var(--space-1);min-height:32px}
+.settings-options input{
+  appearance:none;width:15px;height:15px;margin:0;border:1px solid var(--line-interactive);border-radius:50%;
+  display:grid;place-items:center;cursor:pointer
+}
+.settings-options input::after{
+  content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);
+  opacity:0;transform:scale(.65);transition:opacity 120ms var(--ease-out),transform 120ms var(--ease-out)
+}
+.settings-options input:checked::after{opacity:1;transform:none}
+.settings-group .tier-guide{margin:0;padding:var(--space-2) 0 0}
+.settings-group .tier-guide div + div{margin-top:var(--space-2)}
+.tier-guide dt{font-weight:500}.tier-guide dd{margin:0;color:var(--muted)}
+.settings-switch{appearance:none;flex:none;position:relative;width:38px;height:22px;border:1px solid var(--line-interactive);
+  border-radius:999px;background:var(--card);margin:0;cursor:pointer;--toggle-ease:cubic-bezier(.2,.9,.3,1.1)}
+.settings-switch::before,.settings-switch::after{content:"";position:absolute;border-radius:inherit}
+.settings-switch::before{inset:0;background:var(--accent);opacity:0;transition:opacity 180ms var(--toggle-ease)}
+.settings-switch::after{top:3px;left:3px;width:14px;height:14px;background:var(--muted);transition:transform 180ms var(--toggle-ease)}
+.settings-switch:checked::before{opacity:1}
+.settings-switch:checked::after{transform:translateX(16px);background:var(--accent-text)}
+.bay-trigger{position:absolute;inset:0;z-index:5;border:0;border-radius:inherit;background:transparent!important}
+.bay-trigger:focus-visible{outline-offset:-3px}
+.bay-trigger:disabled{cursor:default}
+.char-bay:focus-within .char-bubble{visibility:visible;opacity:1;transform:none}
+.bay-install{display:none;position:relative;grid-area:1 / 1;place-content:center;justify-items:center;gap:var(--space-2);min-width:0;
+  background:repeating-linear-gradient(45deg,transparent 0 8px,color-mix(in srgb,var(--neon) 5%,transparent) 8px 9px)}
+.char-bay[data-install] .char-art,.char-bay[data-install] .char-bubble{display:none}
+.char-bay[data-install] .bay-install{display:grid}
+.char-bay[data-install] .char-state{color:var(--bad)}
+.char-bay[data-state="uninstalled"] .char-status{text-autospace:no-autospace}
+.char-bay[data-state="installing"] .char-state{color:var(--accent)}
+.char-bay[data-install] .char-task{white-space:normal}
+.char-bay[data-install] .char-detail{white-space:normal}
+.char-bay[data-install-ready] .char-detail{position:relative}
+.char-bay[data-install-ready] .char-detail::after{content:"▸ 一键安装";position:absolute;inset:0;color:var(--accent);opacity:0;transition:opacity 120ms var(--ease-out)}
+.char-bay[data-install-ready]:is(:hover,:focus-within) .char-detail{color:transparent}
+.char-bay[data-install-ready]:is(:hover,:focus-within) .char-detail::after{opacity:1}
+.neon-tri{width:clamp(72px,45%,124px);overflow:visible;stroke-linecap:round;stroke-linejoin:round;transition:transform 120ms var(--ease-out)}
+.neon-tube{stroke:var(--neon);stroke-width:4;transition:stroke 240ms var(--ease-out);filter:drop-shadow(0 0 6px var(--neon)) drop-shadow(0 0 16px color-mix(in srgb,var(--neon) 60%,transparent)) drop-shadow(0 0 32px color-mix(in srgb,var(--neon) 35%,transparent))}
+.neon-core{stroke:var(--neon-core);stroke-width:1.2}
+.neon-bang{fill:var(--neon-core);stroke:var(--neon);stroke-width:1;transition:stroke 240ms var(--ease-out)}
+.char-bay[data-state="uninstalled"]:is(:hover,:focus-within) .neon-tri{transform:scale(1.06)}
+.char-bay[data-state="uninstalled"] .neon-tri{animation:neon-start 600ms var(--ease-out),neon-breathe 3.2s ease-in-out 600ms infinite,neon-flicker 6s linear .6s infinite}
+.char-bay[data-state="installing"] .neon-tri{--neon:var(--accent);stroke-dasharray:8 4;animation:neon-breathe 1.4s ease-in-out infinite}
+.neon-spin{opacity:0;transform-origin:center;transition:opacity 240ms var(--ease-out)}
+.char-bay[data-state="installing"] .neon-spin{opacity:1;animation:neon-spin 3.2s linear infinite;stroke:var(--accent);stroke-width:.7;stroke-dasharray:34 155}
+@keyframes neon-spin{to{transform:rotate(1turn)}}
+@keyframes neon-start{0%,22%,44%,66%{opacity:.2}12%,34%,54%,100%{opacity:1}}
+@keyframes neon-breathe{50%{filter:brightness(.9)}}
+@keyframes neon-flicker{0%,98.5%,100%{opacity:1}99%{opacity:.5}}
+.bay-actions{position:relative;z-index:6;display:flex;flex-wrap:wrap;gap:var(--space-1)}
+.bay-actions button{font-size:11px;padding:2px 6px}
+.char-bay.is-arriving .char-art{animation:portrait-arrive 380ms var(--ease-out) 70ms both}
+@keyframes portrait-arrive{from{opacity:0;filter:blur(8px)}}
+body[data-page-hidden] :is(.neon-tri,.neon-spin){animation-play-state:paused}
+.drawer{visibility:hidden;pointer-events:none;opacity:0;transition:transform 200ms var(--ease-in),opacity 200ms var(--ease-in),visibility 0s linear 200ms}
+.drawer.open{visibility:visible;pointer-events:auto;opacity:1;transition:transform 260ms var(--ease-out),opacity 260ms var(--ease-out),visibility 0s}
+.drawer.open #d-body{animation:content-in 225ms var(--ease-out) 35ms both}
+.drawer.open #d-body[data-tab-motion]{animation:none}
+.commander-pane{animation:none}
+@keyframes content-in{from{opacity:0}}
+.popover,.follow-toast,.toast,#more-menu{transition:opacity 130ms var(--ease-in),transform 130ms var(--ease-in)}
+.popover.show,.follow-toast.show,.toast.show,#more-menu.show{transition-duration:180ms;transition-timing-function:var(--ease-out)}
+.toast:not(.show),.follow-toast:not(.show){visibility:visible}
+.toast,.follow-toast{pointer-events:none}
+.toast.show,.follow-toast.show{pointer-events:auto}
+.toast:not(.show) button,.follow-toast:not(.show) button{visibility:hidden}
+#undo-toast{transition:opacity 130ms var(--ease-in),transform 130ms var(--ease-in),display 130ms allow-discrete}
+#undo-toast.show{transition-duration:180ms;transition-timing-function:var(--ease-out)}
+@starting-style{#undo-toast.show{opacity:0;transform:translate(-50%,4px)}}
+.palette-layer,.dialog-layer,.state-layer,.doctor-bar,.character-deck,.flow-fold,.welcome{
+  transition-behavior:allow-discrete;
+}
+.palette-layer,.dialog-layer,.state-layer,.doctor-bar{
+  transition:opacity 160ms var(--ease-in),display 160ms allow-discrete;
+}
+.dialog-layer,.state-layer{--modal-in:420ms;--modal-out:260ms}
+.dialog-layer,.state-layer,.palette-layer,.doctor-bar{opacity:1}
+:is(.dialog-layer,.state-layer,.palette-layer,.doctor-bar)[hidden]{opacity:0;pointer-events:none}
+.dialog-layer,.state-layer{transition:opacity var(--modal-out) var(--ease-in),display var(--modal-out) allow-discrete}
+.dialog-layer:not([hidden]),.state-layer:not([hidden]){transition-duration:220ms}
+.welcome{opacity:1;transition:opacity 160ms var(--ease-in),display 160ms allow-discrete}
+.welcome[hidden]{opacity:0;pointer-events:none}
+.welcome:not([hidden]){transition-duration:220ms;transition-timing-function:var(--ease-out)}
+.doctor-bar:not([hidden]){transition-duration:240ms}
+.doctor-bar[hidden]{transition-duration:180ms}
+.palette-card{position:relative;transition:opacity 160ms var(--ease-in),transform 160ms var(--ease-in)}
+.palette-card::before{content:"";position:absolute;inset:0 10% auto;height:1px;background:var(--accent);
+  transform:scaleX(1);opacity:.55;transition:transform 160ms var(--ease-out),opacity 160ms var(--ease-out)}
+.palette-layer[hidden] .palette-card::before{transform:scaleX(0);opacity:0}
+.palette-layer[hidden] .palette-card{opacity:0;transform:translateY(8px) scale(.96)}
+.palette-layer:not([hidden]),.palette-layer:not([hidden]) .palette-card{transition-timing-function:var(--ease-out)}
+:is(.dialog-layer,.state-layer) .dialog-card,dialog.shatter-dialog{
+  position:relative;opacity:1;filter:none;
+  transition:opacity 420ms var(--ease-quart),filter 420ms var(--ease-quart);
+}
+dialog.shatter-dialog{position:fixed;animation:none;transition:opacity 260ms var(--ease-in),filter 260ms var(--ease-in),display 260ms allow-discrete,overlay 260ms allow-discrete}
+dialog.shatter-dialog[open]{transition-duration:420ms;transition-timing-function:var(--ease-quart)}
+dialog.shatter-dialog::backdrop{background:var(--scrim-color);opacity:0;transition:opacity 260ms var(--ease-in),display 260ms allow-discrete,overlay 260ms allow-discrete}
+dialog.shatter-dialog[open]::backdrop{opacity:1;transition-duration:220ms}
+dialog.shatter-dialog:not([open]),:is(.dialog-layer,.state-layer)[hidden] .dialog-card{opacity:0;filter:blur(8px);transition-duration:260ms;transition-timing-function:var(--ease-in)}
+.dialog-shards{position:absolute;inset:0;overflow:hidden;border-radius:inherit;pointer-events:none;z-index:2}
+.dialog-shards i{position:absolute;inset:0;background:linear-gradient(145deg,var(--accent-weak),var(--glass-line),var(--accent-weak));
+  opacity:0;transform:none;transition:transform 420ms var(--ease-quart),opacity 420ms var(--ease-quart)}
+.dialog-shards i:nth-child(1){clip-path:polygon(0 0,48% 0,34% 38%,0 52%);--dx:-24px;--dy:-20px}
+.dialog-shards i:nth-child(2){clip-path:polygon(48% 0,100% 0,100% 38%,62% 52%,34% 38%);--dx:21px;--dy:-22px}
+.dialog-shards i:nth-child(3){clip-path:polygon(0 52%,34% 38%,62% 52%,38% 76%,0 100%);--dx:-26px;--dy:5px}
+.dialog-shards i:nth-child(4){clip-path:polygon(100% 38%,100% 86%,73% 100%,38% 76%,62% 52%);--dx:27px;--dy:12px}
+.dialog-shards i:nth-child(5){clip-path:polygon(0 100%,38% 76%,73% 100%);--dx:1px;--dy:28px}
+dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-layer)[hidden] .dialog-shards i{
+  opacity:1;transform:translate(var(--dx),var(--dy));transition-duration:260ms;transition-timing-function:var(--ease-in)
+}
+@starting-style{
+  .dialog-layer:not([hidden]),.state-layer:not([hidden]),.palette-layer:not([hidden]),.doctor-bar:not([hidden]),.welcome:not([hidden]){opacity:0}
+  .palette-layer:not([hidden]) .palette-card{opacity:0;transform:translateY(8px) scale(.96)}
+  .palette-layer:not([hidden]) .palette-card::before{opacity:0;transform:scaleX(0)}
+  :is(.dialog-layer,.state-layer):not([hidden]) .dialog-card,dialog.shatter-dialog[open]{opacity:0;filter:blur(8px)}
+  :is(.dialog-layer,.state-layer):not([hidden]) .dialog-shards i,dialog.shatter-dialog[open] .dialog-shards i{opacity:1;transform:translate(var(--dx),var(--dy))}
+  dialog.shatter-dialog[open]::backdrop{opacity:0}
+}
+.card.is-delivered{overflow:hidden}
+.card.is-delivered::before{content:"";position:absolute;inset:-60% -25%;pointer-events:none;
+  background:linear-gradient(135deg,transparent 46%,var(--accent-weak) 49%,color-mix(in srgb,var(--bloom-gold) 36%,transparent) 50%,transparent 54%);
+  animation:prism-delivery 380ms var(--ease-out) both}
+@keyframes prism-delivery{from{transform:translateX(-70%);opacity:0}35%{opacity:1}to{transform:translateX(70%);opacity:0}}
+.card.run-failed::before,.project-glitch i{position:absolute;inset:0;pointer-events:none;box-shadow:inset 1px 0 var(--rgb-red),inset -1px 0 var(--rgb-cyan)}
+.card.run-failed::before{content:"";border-radius:inherit;animation:failure-signal 140ms var(--ease-out) both}
+@keyframes failure-signal{35%{opacity:.8;transform:translateX(1px)}0%,100%{opacity:0}}
+.project-glitch{position:fixed;inset:var(--topbar-h) 0 0;pointer-events:none;z-index:12}
+.project-glitch i{background:linear-gradient(90deg,var(--rgb-red),transparent 42%,var(--rgb-cyan));opacity:.15}
+.bc-line{position:relative;display:grid;min-width:0;overflow:hidden}
+.bc-line > span{grid-area:1 / 1}
+.bc-old{color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.tab-out-copy{position:fixed!important;z-index:20;margin:0!important;pointer-events:none;overflow:hidden}
+.th-cap .tier-badge{margin-inline-start:var(--space-1);padding-inline:var(--space-1)}
+@media(max-width:720px){
+  .topbar{grid-template-columns:auto minmax(0,1fr) auto auto auto auto auto}
+  #theme-toggle{grid-area:1 / 7}
+  #commander-toggle{grid-column:6 / 8}
+  .doctor-detail .d-row{grid-template-columns:minmax(0,1fr) auto}
+  .install-version{grid-row:auto}.doctor-detail .d-row > button{grid-column:2;grid-row:1 / span 2}
+}
+@media(max-width:400px){
+  .topbar{column-gap:var(--space-1);padding-inline:var(--space-2)}
+  .screen-pill{max-width:64px;padding-inline:var(--space-1)}
+}
+@media(prefers-reduced-motion:reduce){
+  button:not(:disabled):active,.card:active,.ev:active,.flow-fold.collapsed,.expander[data-collapsed],
+  .char-bay[data-state="uninstalled"]:is(:hover,:focus-within) .neon-tri,.palette-layer[hidden] .palette-card{transform:none}
+  .palette-card,.popover,.follow-toast,.toast,#more-menu,.popover.show,.follow-toast.show,.toast.show,#more-menu.show{
+    transition-property:opacity,visibility;transition-duration:120ms,0s
+  }
+  .drawer{transform:none;transition:opacity 150ms var(--ease-out),visibility 0s linear 150ms}
+  .drawer.open{transform:none;transition:opacity 150ms var(--ease-out),visibility 0s}
+  .drawer.open #d-body{animation-duration:150ms;animation-delay:0s}
+  .flow-fold,.flow-fold.collapsed,.expander,.expander[data-collapsed]{transition:opacity 120ms}
+  .flow-fold.collapsed,.expander[data-collapsed]{visibility:hidden;transition:opacity 120ms,visibility 0s 120ms}
+  .settings-switch::before{transition:opacity 120ms linear}.settings-switch::after{transition:none}
+  .settings-options input::after{transform:none;transition:opacity 120ms}
+  #undo-toast,#undo-toast.show{transform:translateX(-50%);transition:opacity 120ms,display 120ms allow-discrete}
+  .palette-card::before{display:none}
+  :is(.dialog-layer,.state-layer,.palette-layer,.doctor-bar)[hidden],:is(.dialog-layer,.state-layer,.palette-layer,.doctor-bar):not([hidden]),
+  .welcome,.welcome:not([hidden]),
+  dialog.shatter-dialog,dialog.shatter-dialog[open],dialog.shatter-dialog::backdrop,dialog.shatter-dialog[open]::backdrop{transition-duration:120ms}
+  :is(.dialog-layer,.state-layer)[hidden] .dialog-card,:is(.dialog-layer,.state-layer):not([hidden]) .dialog-card,
+  dialog.shatter-dialog:not([open]),dialog.shatter-dialog[open]{filter:none;transition-duration:120ms}
+  .dialog-shards,.project-glitch{display:none}
+  .char-bay[data-install] .neon-tri,.char-bay[data-install] .neon-spin,.th-step.o-running .th-stop{animation:none}
+  .char-bay.is-arriving .char-art{animation:content-in 120ms var(--ease-out) both}
+  .card.is-delivered::before,.card.run-failed::before{animation:reduced-card 150ms var(--ease-out) both;background:none;box-shadow:inset 0 0 0 1px var(--accent);inset:0}
+  .card.run-failed::before{box-shadow:inset 0 0 0 1px var(--bad)}
+  @keyframes reduced-card{from{opacity:1}to{opacity:0}}
+  @starting-style{
+    .palette-layer:not([hidden]) .palette-card{transform:none}
+    :is(.dialog-layer,.state-layer):not([hidden]) .dialog-card,dialog.shatter-dialog[open]{filter:none}
+  }
+}
+
+/* ── 0.6 返工：让星空透出来 ──
+   氛围层（顶栏、播报条、驾驶舱、协作流转）透明度 .4~.55，靠背景模糊保证上面的字可读；
+   工作层（每条泳道、事件流、任务视图）.70~.74 + 模糊，正文对比仍 ≥ 7:1。外层容器本身不铺底色，缝隙里能看到天空。 */
+:root{
+  --glass-bg:linear-gradient(150deg,rgba(30,32,66,.44),rgba(18,17,42,.56));
+  --panel-work:rgba(18,18,40,.70);
+  --panel-atmos:rgba(20,19,46,.46);
+  --work-blur:blur(18px) saturate(140%);
+}
+:root[data-theme="lumen"]{
+  --glass-bg:linear-gradient(150deg,rgba(255,255,255,.46),rgba(247,245,251,.58));
+  --panel-work:rgba(249,248,253,.74);
+  --panel-atmos:rgba(250,248,255,.50);
+}
+/* 省显存档：工作层（泳道、任务视图、事件流）不再模糊背景，这是页面上最大的一块模糊面积。
+   没有模糊后星星会原样透上来，所以底色调实一点，正文对比不降。氛围层的模糊不动。 */
+:root[data-vram="saver"]{--work-blur:none;--panel-work:rgba(18,18,40,.82)}
+:root[data-vram="saver"][data-theme="lumen"]{--panel-work:rgba(249,248,253,.86)}
+.stage{gap:18px;padding:18px 20px}
+.rail,.console{gap:18px}
+.lanes{gap:16px}
+.lanes{background:transparent}
+.lane.glass,.threads,.events-panel{background-color:var(--panel-work);backdrop-filter:var(--work-blur)}
+.lane.glass{background-image:none}
+.broadcast{background:var(--panel-atmos);backdrop-filter:var(--glass-blur)}
+.topbar{background:var(--panel-atmos)}
+.flow-wrap{--corner-surface:linear-gradient(color-mix(in srgb,var(--panel-atmos) 60%,transparent),color-mix(in srgb,var(--panel-atmos) 60%,transparent))}
+/* 未安装驾驶舱：文案紧贴三角形下方，名牌只留角色名和职位 */
+.bay-install{grid-template-columns:100%;gap:12px;padding:12px;text-align:center}
+.bay-install-title{font-size:13px;font-weight:500;color:#FFE4EC;text-shadow:0 0 12px color-mix(in srgb,var(--neon) 55%,transparent);text-autospace:no-autospace}
+.bay-install-hint{margin-top:-6px;font-size:11px;letter-spacing:.04em;color:var(--muted);position:relative;min-height:1.5em}
+:root[data-theme="lumen"] .bay-install-title{color:#3A1626;text-shadow:none}
+.char-bay[data-install-ready] .bay-install-hint{color:var(--accent);transition:color 120ms var(--ease-out)}
+.char-bay[data-install-ready]:is(:hover,:focus-within) .bay-install-hint{color:transparent}
+.char-bay[data-install-ready] .bay-install-hint::after{content:"▸ 一键安装";position:absolute;inset:0;color:var(--accent);opacity:0;transition:opacity 120ms var(--ease-out)}
+.char-bay[data-install-ready]:is(:hover,:focus-within) .bay-install-hint::after{opacity:1}
+.char-bay[data-install] :is(.char-state,.char-detail,.char-task){display:none}
+/* 弹窗不透明，后面的字不会透出来 */
+.dialog-card,.palette-card,#history-dialog,#settings-dialog,#commander-restart-dialog{background:var(--overlay)}
