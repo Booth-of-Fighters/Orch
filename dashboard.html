@@ -49,7 +49,7 @@
   --glass-blur:blur(16px) saturate(135%);
   --glass-card:var(--card);--glass-float:var(--panel-work);
   --glass-float-line:var(--glass-line);--glass-float-blur:blur(22px);
-  --topbar-h:56px; --rail-w:172px; --flow-h:208px; --events-w:236px;
+  --topbar-h:56px; --rail-w:172px; --flow-h:232px; --events-w:236px;
 }
 [data-theme="lumen"]{
   color-scheme:light;
@@ -645,10 +645,10 @@ body[data-page-hidden] .char-breath,body[data-page-hidden] .char-blink{animation
 #undo-toast:not([hidden]) + #toast{bottom:76px}
 
 @media (min-width:1400px){
-  :root{--rail-w:204px;--flow-h:220px;--events-w:260px}
+  :root{--rail-w:204px;--flow-h:248px;--events-w:260px}
 }
 @media (min-width:1680px){
-  :root{--rail-w:248px;--flow-h:244px;--events-w:300px;--lane-min:236px}
+  :root{--rail-w:248px;--flow-h:272px;--events-w:300px;--lane-min:236px}
 }
 @media (min-width:1200px) and (max-width:1399px){
   .stage:not(.is-folded) .lanes{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -3842,6 +3842,8 @@ function renderEvents() {
 }
 
 /* ── 流转图 ─────────────────────────────────── */
+const FLOW_PAD = 22;
+const flowView = {top: 0, bottom: 300};      // 当前这张图在 0–300 坐标里实际用到的上下边界
 function layoutNodes(nodes, commander) {
   const pos = new Map();
   const put = (key, x, y) => pos.set(key, {key, x, y});
@@ -3849,25 +3851,29 @@ function layoutNodes(nodes, commander) {
   put(commander, 420, 150);
   const rest = nodes.filter(n => n.key !== "user" && n.key !== commander);
   const n = rest.length;
-  if (n === 1) {
-    put(rest[0].key, 920, 150);
-  } else if (n > 1 && n <= 4) {
+  // 图的高度是固定的，行数越少，同样的高度里节点就能画得越大。所以 4 个成员起就分两列，
+  // 行距按行数收紧（节点高 60）：2 行 92、3 行 76、再多 66。
+  const pitch = rows => rows <= 2 ? 92 : rows === 3 ? 76 : 66;
+  const rowY = (idx, cnt) => 150 + (idx - (cnt - 1) / 2) * pitch(cnt);
+  if (n >= 1 && n <= 3) {
     rest.forEach((nd, i) => {
-      const t = i / (n - 1);
-      put(nd.key, 920 - 40 * Math.sin(Math.PI * t), 50 + 200 * t);
+      const t = n === 1 ? 0.5 : i / (n - 1);
+      put(nd.key, 920 - (n === 1 ? 0 : 40 * Math.sin(Math.PI * t)), rowY(i, n));
     });
-  } else if (n > 4) {
-    // 5 个以上时单列放不下 60 高的节点（会重叠），提前分两列。
+  } else if (n > 3) {
     const half = Math.ceil(n / 2);
     rest.forEach((nd, i) => {
       const col = i < half ? 0 : 1;
       const idx = col === 0 ? i : i - half;
       const cnt = col === 0 ? half : n - half;
-      const span = cnt === 1 ? 0 : Math.min(240, Math.max(200, (cnt - 1) * 60));
-      const top = 150 - span / 2;
-      put(nd.key, col === 0 ? 800 : 1050, cnt === 1 ? 150 : top + span * idx / (cnt - 1));
+      put(nd.key, col === 0 ? 785 : 1068, rowY(idx, cnt));      // 两列之间留出 43 的空隙，放大后不会贴在一起
     });
   }
+  // 视口只包住节点实际占的范围，上下各留 22 给连线的弧度和线上的标签。
+  let top = 150, bottom = 150;
+  for (const p of pos.values()) { top = Math.min(top, p.y); bottom = Math.max(bottom, p.y); }
+  flowView.top = top - 30 - FLOW_PAD;
+  flowView.bottom = bottom + 30 + FLOW_PAD;
   return pos;
 }
 function pathFor(e, pos) {
@@ -3877,8 +3883,8 @@ function pathFor(e, pos) {
     const right = a.x + 120 + 130 <= 1192;
     const dir = right ? 1 : -1;
     const sx = a.x + 120 * dir;
-    const up = Math.min(60, Math.max(18, a.y - 8));
-    const down = Math.min(60, Math.max(18, 292 - a.y));
+    const up = Math.min(60, Math.max(18, a.y - flowView.top - 8));
+    const down = Math.min(60, Math.max(18, flowView.bottom - 8 - a.y));
     return "M" + sx + "," + (a.y - 12) + " C" + (sx + 110 * dir) + "," + (a.y - up) + " " +
       (sx + 110 * dir) + "," + (a.y + down) + " " + sx + "," + (a.y + 12);
   }
@@ -3888,7 +3894,7 @@ function pathFor(e, pos) {
   const x2 = b.x + (up ? -120 : 120), y2 = b.y;
   const dir = up ? 1 : -1;
   const edgeY = up ? Math.min(y1, y2) : Math.max(y1, y2);
-  const lift = Math.min(64, Math.max(22, up ? edgeY - 8 : 292 - edgeY));
+  const lift = Math.min(64, Math.max(22, up ? edgeY - flowView.top - 8 : flowView.bottom - 8 - edgeY));
   const dx = Math.abs(x2 - x1);
   const c = Math.min(dx * 0.42, 160);
   const s = x2 >= x1 ? 1 : -1;
@@ -3976,6 +3982,7 @@ function buildFlow(wf, edges) {
       '<text class="n-role" x="' + (p.x - 86) + '" y="' + (p.y + 17) + '">' + esc(roleText) + '</text></g>';
   }
   flowEl.innerHTML = svg;
+  flowEl.setAttribute("viewBox", "0 " + flowView.top + " 1200 " + (flowView.bottom - flowView.top));
 
   flowEl.querySelectorAll(".node").forEach(g => {
     nodeRefs.set(g.dataset.key, g);
@@ -4082,19 +4089,21 @@ function addStatCards(items, pos, nodes) {
 
   const placed = [];
   for (const g of groups) {
-    const maxY = Math.max(6, 294 - g.h);
+    // 上下边界跟着这张图实际的视口走（原来按 0–300 的画布算，视口收紧后会被裁掉）
+    const minY = flowView.top + 6;
+    const maxY = Math.max(minY, flowView.bottom - 6 - g.h);
     g.x = clamp(g.ptx - g.w / 2, 6, Math.max(6, 1194 - g.w));
-    g.desired = clamp(g.pty - g.h / 2, 6, maxY);
+    g.desired = clamp(g.pty - g.h / 2, minY, maxY);
 
     const findY = () => {
-      const cands = [g.desired, 6, maxY];
+      const cands = [g.desired, minY, maxY];
       for (const q of placed.concat(nodeBoxes)) {
         if (g.x >= q.x + q.w + 2 || q.x >= g.x + g.w + 2) continue;
         cands.push(q.y - 6 - g.h, q.y + q.h + 6);
       }
       let best = null, bestCost = Infinity;
       for (const raw of cands) {
-        if (raw < 6 || raw > maxY) continue;
+        if (raw < minY || raw > maxY) continue;
         const box = {x:g.x, y:raw, w:g.w, h:g.h};
         if (placed.some(q => hit(box, q, 6, 2))) continue;
         if (nodeBoxes.some(q => hit(box, q, 0, 2))) continue;
