@@ -3862,10 +3862,14 @@ function renderEvents() {
 const FLOW_PAD = 22;
 const flowView = {top: 0, bottom: 300};      // 当前这张图在 0–300 坐标里实际用到的上下边界
 // 这张图的骨架：你 → 总指挥 → 两列成员。左列是把关的（出方案、验收、审查），右列是干活的。
-// 连线全部走横平竖直的「总线」：总指挥右边一条竖线分到左列各行；去右列的线从左列两行之间的空隙穿过去，
-// 再由两列之间的竖线分到右列各行。这样没有一条线从节点背后穿过。
-let flowGrid = {cols: [], busA: 0, busB: 0, gapY: 150, lowY: 196, captions: []};
+// 每个成员有一条自己的路，互不共用：
+//   左列的成员：从总指挥右边各自的出口出来，各拐各的弯，进自己的节点；
+//   右列的成员：分别从左列的上方、左列两行之间的空隙、左列的下方过去，再各自拐进节点。
+// 路线都是横平竖直的，不从任何节点背后穿过；同一个成员的去程和回程并排走在它自己的路上。
+let flowGrid = {cols: [], captions: [], capYs: [], lowY: 196};
+let flowRoutes = new Map();        // 成员 key → 从总指挥到它的拐点
 let flowNodeBoxes = [];
+const FLOW_PAD_TOP = 34;           // 上面要放下列标题和「从上方绕」的那条线
 function layoutNodes(nodes, commander, roles) {
   const pos = new Map();
   const put = (key, x, y, col) => pos.set(key, {key, x, y, col});
@@ -3889,38 +3893,50 @@ function layoutNodes(nodes, commander, roles) {
   const rows = Math.max(1, ...cols.map(c => c.length));
   const pitch = rows <= 2 ? 92 : rows === 3 ? 76 : 66;
   const xs = cols.length === 2 ? [785, 1068] : [920];
-  cols.forEach((col, ci) => col.forEach((nd, i) =>
-    put(nd.key, xs[ci], 150 + (i - (col.length - 1) / 2) * pitch, ci === 0 ? "A" : "B")));
+  const rowY = (i, cnt) => 150 + (i - (cnt - 1) / 2) * pitch;
+  cols.forEach((col, ci) => col.forEach((nd, i) => put(nd.key, xs[ci], rowY(i, col.length), ci === 0 ? "A" : "B")));
   let top = 150, bottom = 150;
   for (const p of pos.values()) { top = Math.min(top, p.y); bottom = Math.max(bottom, p.y); }
-  flowView.top = top - 30 - FLOW_PAD;
+  flowView.top = top - 30 - FLOW_PAD_TOP;
   flowView.bottom = Math.max(bottom + 30 + FLOW_PAD, 150 + 30 + 34);       // 下面留一条回到「你」的通道
-  // 去右列的线从左列哪条空隙穿过：优先两行之间离中线最近的那条，没有就从最上一行的上方绕
-  const ys = (cols[0] || []).map((nd, i) => 150 + (i - (cols[0].length - 1) / 2) * pitch);
-  let gapY = 150;
-  if (ys.some(y => Math.abs(y - 150) < 31)) {
-    const mids = ys.slice(1).map((y, i) => (y + ys[i]) / 2);
-    gapY = mids.length ? mids.reduce((best, m) => Math.abs(m - 150) < Math.abs(best - 150) ? m : best, mids[0])
-                       : ys[0] - 30 - 12;
+
+  // 右列每个成员从左列的哪条通道过去：上方、各行之间的空隙、下方，自上而下各占一条
+  const aYs = (cols[0] || []).map((nd, i) => rowY(i, cols[0].length));
+  const channels = aYs.length
+    ? [aYs[0] - 30 - 26].concat(aYs.slice(1).map((y, i) => (y + aYs[i]) / 2), [aYs[aYs.length - 1] + 30 + 12])
+    : [150];
+  const b = cols[1] || [];
+  const channelOf = i => channels[b.length === 1 ? Math.floor((channels.length - 1) / 2)
+    : Math.round(i * (channels.length - 1) / (b.length - 1))];
+  // 先定每条路离开总指挥后往哪个高度走，再分出口：走得最远的用最靠外的出口、最先拐弯，这样彼此不交叉
+  const legs = [];
+  (cols[0] || []).forEach(nd => legs.push({key: nd.key, col: "A", y: pos.get(nd.key).y, t: pos.get(nd.key).y}));
+  b.forEach((nd, i) => legs.push({key: nd.key, col: "B", y: pos.get(nd.key).y, t: channelOf(i), order: i}));
+  const ups = legs.filter(l => l.t < 150).sort((p, q) => p.t - q.t);
+  const downs = legs.filter(l => l.t > 150).sort((p, q) => q.t - p.t);
+  const fan = (list, sign) => list.forEach((l, j) => {
+    const step = Math.min(7, 26 / list.length);
+    l.dy = sign * (list.length - j) * step;
+    l.turnX = 560 + j * 10;
+  });
+  fan(ups, -1);
+  fan(downs, 1);
+  const P = (x, y) => ({x, y});
+  const gapX = xs.length === 2 ? (xs[0] + 120 + xs[1] - 120) / 2 : 0;
+  flowRoutes = new Map();
+  for (const l of legs) {
+    const dy = l.dy || 0, turnX = l.turnX || 600;
+    const start = P(420 + 90 + Math.sqrt(900 - dy * dy), 150 + dy);            // 总指挥右端是半圆，出口贴着圆弧
+    const inX = (l.col === "A" ? xs[0] : xs[1]) - 120;
+    const bx = gapX + ((l.order || 0) - (b.length - 1) / 2) * 8;               // 两列之间各拐各的
+    const pts = l.col === "A"
+      ? [start, P(turnX, 150 + dy), P(turnX, l.y), P(inX, l.y)]
+      : [start, P(turnX, 150 + dy), P(turnX, l.t), P(bx, l.t), P(bx, l.y), P(inX, l.y)];
+    flowRoutes.set(l.key, {pts, turnX, bx, col: l.col});
   }
-  flowGrid = {
-    cols: xs, captions, gapY,
-    busA: (420 + 120 + xs[0] - 120) / 2,
-    busB: xs.length === 2 ? (xs[0] + 120 + xs[1] - 120) / 2 : 0,
-    lowY: 150 + 30 + 16,
-    capYs: cols.map(col => 150 - (col.length - 1) / 2 * pitch - 30 - 8),      // 每列的小标题贴在自己那一列的上方
-  };
+  flowGrid = {cols: xs, captions, lowY: 150 + 30 + 16, gapX,
+    capYs: cols.map(col => rowY(0, col.length) - 30 - 8)};                    // 每列的小标题贴在自己那一列的上方
   return pos;
-}
-// 给亮着的线（进行中的、刚结束的）各分一条车道。灰色的骨架线都走中线，本来就该重合成一根管子；
-// 亮着的线如果也都走中线，共用的那段就会叠成一条、分不清。车道间隔 6，左列两行之间的空隙是 32，放得下 5 条。
-const FLOW_LANES = [0, 6, -6, 12, -12];
-function assignLanes(edges) {
-  let i = 0;
-  for (const e of edges) {
-    if (e.from === e.to || e.need) continue;
-    e.lane = (e.active || e.recent) ? FLOW_LANES[i++ % FLOW_LANES.length] : 0;
-  }
 }
 // 把一串拐点连成带圆角的折线
 function roundedPath(points) {
@@ -3955,32 +3971,27 @@ function pathFor(e, pos) {
   const g = flowGrid;
   const L = n => ({x: n.x - 120, y: n.y}), R = n => ({x: n.x + 120, y: n.y});
   const P = (x, y) => ({x, y});
-  // 从总指挥出发到某个成员的路线；别的路线都由它拼出来。
-  // o 是这条线自己的车道（见 assignLanes）：亮着的线各走各的车道，在共用的那段总线上并排，不叠在一起。
-  const lane = e.lane || 0;
-  const fromCmd = (cmd, n, o = 0) => n.col === "B"
-    ? [P(cmd.x + 120, cmd.y + o), P(g.busA + o, cmd.y + o), P(g.busA + o, g.gapY + o), P(g.busB + o, g.gapY + o),
-       P(g.busB + o, n.y + o), P(n.x - 120, n.y + o)]
-    : [P(cmd.x + 120, cmd.y + o), P(g.busA + o, cmd.y + o), P(g.busA + o, n.y + o), P(n.x - 120, n.y + o)];
   const member = n => n.col === "A" || n.col === "B";
+  // 沿某个成员自己的路走，整体错开 o：去程走正中，回程错开 5，和去程并排
+  const along = (key, o) => (flowRoutes.get(key) || {pts: []}).pts.map(p => P(p.x + o, p.y + o));
   let pts = null;
   if (a.col === "user" && b.col === "cmd") pts = [R(a), L(b)];
-  else if (a.col === "cmd" && member(b)) pts = fromCmd(a, b, lane);
-  else if (member(a) && b.col === "cmd") pts = fromCmd(b, a, lane).reverse();
+  else if (a.col === "cmd" && member(b)) pts = along(e.to, 0);
+  else if (member(a) && b.col === "cmd") pts = along(e.from, 5).reverse();
   else if (member(a) && b.col === "user") {
-    // 回到「你」：沿来路退到总指挥右边那条竖线，再从总指挥下方绕过去，从下面进「你」
-    const cmd = [...pos.values()].find(p => p.col === "cmd");
-    const back = fromCmd(cmd, a, lane).reverse().slice(0, -2);
-    pts = back.concat([P(g.busA + lane, g.lowY + lane), P(b.x + lane, g.lowY + lane), P(b.x + lane, b.y + 30)]);
+    // 回到「你」：沿自己的路退到总指挥跟前那个拐弯处，再从总指挥下方绕过去，从下面进「你」
+    const route = flowRoutes.get(e.from);
+    const back = along(e.from, -5).reverse().slice(0, -2);
+    const x = (route ? route.turnX : 600) - 5;
+    pts = back.concat([P(x, g.lowY), P(b.x, g.lowY), P(b.x, b.y + 30)]);
   } else if (member(a) && member(b)) {
-    if (a.col === "A" && b.col === "B") pts = [R(a), P(g.busB + lane, a.y), P(g.busB + lane, b.y + lane), P(b.x - 120, b.y + lane)];
-    else if (a.col === "B" && b.col === "A") pts = [P(a.x - 120, a.y + lane), P(g.busB + lane, a.y + lane), P(g.busB + lane, b.y), R(b)];
-    else {
-      const bus = a.col === "A" ? g.busA : g.busB;
-      pts = [L(a), P(bus, a.y), P(bus, b.y), L(b)];
-    }
+    // 成员之间（比如审查打回给执行的人）：走两列之间，或者同一列左边
+    const x = a.col !== b.col ? g.gapX - 14 : (a.col === "A" ? g.cols[0] : g.cols[1]) - 120 - 14;
+    if (a.col === "A" && b.col === "B") pts = [R(a), P(x, a.y), P(x, b.y - 8), P(b.x - 120, b.y - 8)];
+    else if (a.col === "B" && b.col === "A") pts = [P(a.x - 120, a.y - 8), P(x, a.y - 8), P(x, b.y), R(b)];
+    else pts = [P(a.x - 120, a.y - 8), P(x, a.y - 8), P(x, b.y - 8), P(b.x - 120, b.y - 8)];
   }
-  if (pts) return roundedPath(pts);
+  if (pts && pts.length > 1) return roundedPath(pts);
   // 其余少见的组合（比如「你」直接连到某个成员）：一条直线
   return "M" + (a.x + 120) + "," + a.y + " L" + (b.x - 120) + "," + b.y;
 }
@@ -4078,7 +4089,6 @@ function buildFlow(wf, edges) {
     if (!markers.has(color)) markers.set(color, "m-" + markers.size);
     return markers.get(color);
   };
-  assignLanes(edges);
   edges.forEach(e => {
     // 线的颜色跟着成员走：总指挥派出去的线用对方的颜色，回来的线用自己的颜色。
     // 这样并排的几条线一眼能分出各是谁的；原来派出去的线全是总指挥的颜色。

@@ -28,36 +28,43 @@ class LayoutTest(unittest.TestCase):
         self.assertGreaterEqual((left - 120) - (420 + 120), 100)         # 总指挥右边放得下一条竖线和标签
 
     def test_viewbox_follows_the_content(self):
-        self.assertIn("flowView.top = top - 30 - FLOW_PAD;", LAYOUT)
+        self.assertIn("flowView.top = top - 30 - FLOW_PAD_TOP;", LAYOUT)
         self.assertIn('flowEl.setAttribute("viewBox", "0 " + flowView.top + " 1200 " + (flowView.bottom - flowView.top));', HTML)
         self.assertFalse(re.search(r"\b29[24] - ", FLOW_JS))             # 不再按 0–300 的固定画布算
         self.assertEqual(list(map(int, re.findall(r"--flow-h:(\d+)px", HTML))), [232, 248, 272])
 
 
 class RoutingTest(unittest.TestCase):
-    def test_edges_are_orthogonal_bus_routes(self):
-        self.assertIn("if (pts) return roundedPath(pts);", ROUTING)
-        self.assertIn("P(g.busA + o, g.gapY + o), P(g.busB + o, g.gapY + o)", ROUTING)   # 去右列：从左列的空隙穿过去
-        self.assertFalse(" C" in ROUTING.split("if (e.from === e.to) {")[1].split("const g = flowGrid;")[1])  # 除自环外不再用曲线
+    """每个成员一条自己的路，互不共用。"""
 
-    def test_highlighted_lines_get_their_own_lanes(self):
-        lanes = list(map(int, re.search(r"const FLOW_LANES = \[([-\d, ]+)\];", HTML).group(1).split(",")))
-        self.assertEqual(len(set(lanes)), len(lanes))
-        self.assertEqual(lanes[0], 0)
-        # 左列两行之间的空隙是 92 - 60 = 32：所有车道加上线宽要放得下
-        self.assertLessEqual(max(lanes) - min(lanes) + 2, 32 - 4)
-        self.assertGreaterEqual(min(abs(a - b) for a in lanes for b in lanes if a != b), 5)   # 并排的线之间看得出缝
-        self.assertIn("e.lane = (e.active || e.recent) ? FLOW_LANES[i++ % FLOW_LANES.length] : 0;", HTML)
-        self.assertIn("assignLanes(edges);", HTML)
-        for call in ("fromCmd(a, b, lane)", "fromCmd(b, a, lane).reverse()", "fromCmd(cmd, a, lane).reverse().slice(0, -2)"):
-            self.assertIn(call, ROUTING)
+    def test_right_column_members_use_separate_channels_around_the_left_column(self):
+        # 通道自上而下：左列上方、各行之间的空隙、左列下方
+        self.assertIn("[aYs[0] - 30 - 26].concat(aYs.slice(1).map((y, i) => (y + aYs[i]) / 2), [aYs[aYs.length - 1] + 30 + 12])", LAYOUT)
+        self.assertIn("Math.round(i * (channels.length - 1) / (b.length - 1))", LAYOUT)     # 右列各行各占一条
+
+    def test_each_member_leaves_the_commander_from_its_own_port_and_turns_at_its_own_x(self):
+        self.assertIn("l.dy = sign * (list.length - j) * step;", LAYOUT)       # 走得最远的用最靠外的出口
+        self.assertIn("l.turnX = 560 + j * 10;", LAYOUT)                       # 而且最先拐弯，所以互不交叉
+        self.assertIn("const ups = legs.filter(l => l.t < 150).sort((p, q) => p.t - q.t);", LAYOUT)
+        self.assertIn("const downs = legs.filter(l => l.t > 150).sort((p, q) => q.t - p.t);", LAYOUT)
+        self.assertIn("Math.sqrt(900 - dy * dy)", LAYOUT)                      # 出口贴着总指挥右端的圆弧
+        self.assertIn("flowRoutes.set(l.key, {pts, turnX, bx, col: l.col});", LAYOUT)
+
+    def test_right_column_routes_turn_at_separate_x_between_the_columns(self):
+        self.assertIn("const bx = gapX + ((l.order || 0) - (b.length - 1) / 2) * 8;", LAYOUT)
+
+    def test_no_shared_trunk_or_lanes_remain(self):
+        for gone in ("busA", "gapY", "FLOW_LANES", "assignLanes", "e.lane"):
+            self.assertFalse(gone in FLOW_JS, gone)
+
+    def test_out_and_back_run_side_by_side_on_the_member_s_own_route(self):
+        self.assertIn("pts = along(e.to, 0);", ROUTING)
+        self.assertIn("pts = along(e.from, 5).reverse();", ROUTING)
+        self.assertIn("along(e.from, -5).reverse().slice(0, -2)", ROUTING)     # 交回给「你」的线
+        self.assertIn("if (pts && pts.length > 1) return roundedPath(pts);", ROUTING)
 
     def test_lines_take_the_member_colour(self):
         self.assertIn("const who = (e.stats || e.baseline || e.from === wf.commander) ? e.to : e.from;", HTML)
-
-    def test_trunk_to_the_right_column_avoids_left_column_nodes(self):
-        self.assertIn("if (ys.some(y => Math.abs(y - 150) < 31)) {", LAYOUT)      # 中线上有节点挡着，才需要绕
-        self.assertIn(": ys[0] - 30 - 12;", LAYOUT)
 
 
 class StatusTest(unittest.TestCase):
