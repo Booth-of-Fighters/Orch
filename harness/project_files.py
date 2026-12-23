@@ -46,7 +46,7 @@ def _secret(name: str) -> bool:
     return (name == ".env" or name.startswith(".env.")
             or name.endswith((".pem", ".key", ".pfx", ".p12", ".p8", ".jks", ".keystore", ".ppk"))
             or name.startswith(("id_rsa", "id_ed25519"))
-            or name in ("credentials.json", ".git-credentials", ".npmrc", ".pypirc", ".netrc") or name.startswith("secrets."))
+            or name in ("credentials.json", ".git-credentials", "settings.local.json", ".npmrc", ".pypirc", ".netrc") or name.startswith("secrets."))
 
 
 def _decode(data: bytes, truncated: bool) -> str:

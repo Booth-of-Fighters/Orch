@@ -4599,8 +4599,11 @@ class _RuntimeHarness:
         session = self.pool.session(project, agent)
         if path is None or (session is not None and session.state() not in ("sleeping", "exited")):
             return []       # orch 自己的进程开着时，新内容就是它写的
-        if path.stat().st_mtime <= info["updated"] + 2:
-            return []
+        try:
+            if path.stat().st_mtime <= info["updated"] + 2:
+                return []
+        except OSError:
+            return []       # 刚在 Claude 应用里删掉
         # orch 自己最后那条，两边记的时间会差一点：刚过边界的按内容去重，不按时间丢
         own = {text.strip() for _, text in claude_link.recent_messages(ctx.root, agent, limit=4)}
         return [item for item in claude_sessions.read_messages(path, after=info["updated"])

@@ -369,10 +369,11 @@
   });
   window.addEventListener("focus", () => void checkNews());
   document.addEventListener("keydown", event => {
-    if (!pageActive("chat") || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+    if (!pageActive("chat") || event.defaultPrevented || document.querySelector("dialog[open],.welcome:not([hidden]),#state-card:not([hidden])")) return;
     if (event.key === "Escape" && !$("file-preview").hidden) { event.preventDefault(); closeFile(); return; }
     if (!event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.code === "Digit1") { event.preventDefault(); toggle.click(); }
+    else if (event.code === "KeyH" && !$("harness-grid-toggle").hidden) { event.preventDefault(); $("harness-grid-toggle").click(); }
     else if (event.code === "Digit2") {
       event.preventDefault();
       if (!$("file-preview").hidden) closeFile();

@@ -56,6 +56,7 @@ def set_inherit(root, enabled: bool, command: list[str]) -> None:
         elif rest:
             groups.append({**group, "hooks": rest})
     if enabled:
+        # command + args 直接起进程，不经过 shell，路径带空格也不用转义。Claude Code 2.1.331 实测能带入背景
         groups.append({"matcher": "startup|clear", "hooks": [
             {"type": "command", "command": command[0], "args": [*command[1:], *HOOK_MARK], "timeout": 15}]})
     if groups:

@@ -59,6 +59,9 @@ class TestV071Layout(unittest.TestCase):
         pages = (UI / "js" / "pages.js").read_text(encoding="utf-8")
         self.assertIn('["Digit1","Digit2","Digit3"]', pages)
         self.assertIn("event.ctrlKey", pages)
+        side = (UI / "js" / "conversations.js").read_text(encoding="utf-8")
+        for code in ("Digit1", "Digit2", "KeyH"):
+            self.assertIn(f'event.code === "{code}"', side)
         self.assertEqual(self.ids["flow-compact-toggle"][0]["aria-controls"], "flow-fold")
 
     def test_script_order(self):
