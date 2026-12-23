@@ -41,7 +41,7 @@
   --glass-blur:blur(16px) saturate(135%);
   --glass-card:var(--card);--glass-float:var(--panel-work);
   --glass-float-line:var(--glass-line);--glass-float-blur:blur(22px);
-  --topbar-h:56px; --rail-w:172px; --flow-h:232px; --events-w:236px;
+  --topbar-h:44px; --rail-w:172px; --flow-h:232px; --events-w:236px;
 }
 [data-theme="lumen"]{
   color-scheme:light;

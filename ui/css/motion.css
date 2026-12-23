@@ -175,9 +175,6 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
 .tab-out-copy{position:fixed!important;z-index:20;margin:0!important;pointer-events:none;overflow:hidden}
 .th-cap .tier-badge{margin-inline-start:var(--space-1);padding-inline:var(--space-1)}
 @media(max-width:720px){
-  .topbar{grid-template-columns:auto minmax(0,1fr) auto auto auto auto auto}
-  #theme-toggle{grid-area:1 / 7}
-  #commander-toggle{grid-column:6 / 8}
   .doctor-detail .d-row{grid-template-columns:minmax(0,1fr) auto}
   .install-version{grid-row:auto}.doctor-detail .d-row > button{grid-column:2;grid-row:1 / span 2}
 }
@@ -241,11 +238,9 @@ dialog.shatter-dialog:not([open]) .dialog-shards i,:is(.dialog-layer,.state-laye
 .lanes{background:transparent}
 .lane.glass,.threads,.events-panel{background-color:var(--panel-work);backdrop-filter:var(--work-blur)}
 .harness.glass,.harness-board-grid>.harness-session.glass{background-color:var(--panel-work);background-image:none;backdrop-filter:var(--work-blur)}
-.flow-summary.glass{background:var(--panel-work);backdrop-filter:var(--work-blur)}
 .lane.glass{background-image:none}
-.broadcast{background:var(--panel-atmos);backdrop-filter:var(--glass-blur)}
 .topbar{background:var(--panel-atmos)}
-.flow-wrap{--corner-surface:linear-gradient(color-mix(in srgb,var(--panel-atmos) 60%,transparent),color-mix(in srgb,var(--panel-atmos) 60%,transparent))}
+.flow-wrap{--corner-surface:linear-gradient(color-mix(in srgb,var(--panel-work) 88%,transparent),color-mix(in srgb,var(--panel-work) 88%,transparent))}
 /* 未安装驾驶舱：文案紧贴三角形下方，名牌只留角色名和职位 */
 .bay-install{grid-template-columns:100%;gap:12px;padding:12px;text-align:center}
 .bay-install-title{font-size:13px;font-weight:500;color:#FFE4EC;text-shadow:0 0 12px color-mix(in srgb,var(--neon) 55%,transparent);text-autospace:no-autospace}

@@ -129,6 +129,30 @@ SET "NPM_CLI_JS=%~dp0\node_modules\npm\bin\npm-cli.js"
         self.assertEqual(argv[3:], ["--profile", "headless"])
         self.assertEqual(env, {"ELECTRON_RUN_AS_NODE": "1"})
 
+    def test_exe_shim_with_conditional_entry(self):
+        """新版 dsh 的垫片先按 app.asar 在不在选入口，再用 %entry% 起。"""
+        root = self.tmp / "DeepSeek Harness"
+        bindir = root / "resources" / "runtime" / "cli" / "bin"
+        bindir.mkdir(parents=True)
+        (root / "DeepSeek Harness.exe").write_bytes(b"")
+        shim = bindir / "dsh.cmd"
+        shim.write_text('@echo off\nset "ELECTRON_RUN_AS_NODE=1"\n'
+                        'set "entry=%~dp0..\\..\\..\\app.asar\\cli.js"\n'
+                        'if not exist "%~dp0..\\..\\..\\app.asar" (\n'
+                        '  set "entry=%~dp0..\\..\\..\\app\\cli.js"\n'
+                        '  if exist "%~dp0..\\..\\..\\unpacked" set "entry=%~dp0..\\..\\..\\unpacked\\cli.js"\n)\n'
+                        '"%~dp0..\\..\\..\\..\\DeepSeek Harness.exe" --expose-internals "%entry%" %*\n', encoding="utf-8")
+        resources = root / "resources"
+        for made, folder in ((None, "app"), ("unpacked", "unpacked"), ("app.asar", "app.asar")):
+            if made:
+                (resources / made).mkdir()
+            argv, env = self.procs.resolve_launch([str(shim), "-x"])
+            self.assertEqual(argv[1:], ["--expose-internals", str(resources / folder / "cli.js"), "-x"])
+            self.assertEqual(env, {"ELECTRON_RUN_AS_NODE": "1"})
+        shim.write_text(shim.read_text(encoding="utf-8").replace('"%entry%"', '"%other%"'), encoding="utf-8")
+        with self.assertRaises(self.procs.UnresolvedShim):
+            self.procs.resolve_launch([str(shim)])
+
     def test_job_api_exists(self):
         job = self.procs.Job(kill_on_close=True)
         for name in ("add", "terminate", "close"):

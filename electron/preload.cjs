@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld("orchHost", {
   reveal: target => invoke("reveal", target),
   openFile: target => invoke("openFile", target),
   openExternal: url => invoke("openExternal", url),
+  openClaude: sessionId => invoke("openClaude", sessionId),
   setPinned: pinned => invoke("setPinned", pinned),
   copyText: value => invoke("copyText", value),
   openTerminal: (project, agent) => invoke("openTerminal", project, agent),

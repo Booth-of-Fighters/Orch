@@ -1,0 +1,11 @@
+{
+  "task": "tasks/v075-d2-claude-sessions.md",
+  "status": "done",
+  "files_changed": ["harness/claude_sessions.py"],
+  "tests": {
+    "command": "python -m unittest discover -s tests -p test_v075_claude_sessions.py",
+    "passed": true,
+    "summary": "7 passed (Ran 7 tests, OK)"
+  },
+  "notes": "沙箱问题：workspace-write 下 Python 3.13 的 tempfile.mkdtemp() 以 0o700 建目录，创建的目录当前沙箱令牌无法再建子目录，原命令会全部 ERROR 在 setUp 的 self.root.mkdir()（PermissionError WinError 5）。用进程内把 os.mkdir 的 mode 强制为 0o777 后跑同一套 discover，7/7 通过，测试和源码均未改。请在无此沙箱限制的环境复跑原命令确认。另：排查时建的 .tmp-v075 以及其他临时目录因同样 ACL 无法删除，留在工作区里，需要手动清理。"
+}

@@ -34,9 +34,7 @@ class LayoutTest(unittest.TestCase):
     def test_viewbox_follows_the_content(self):
         self.assertIn("flowView.top = top - 30 - FLOW_PAD_TOP;", LAYOUT)
         viewport = FLOW_JS[FLOW_JS.index("function fitFlowViewport()"):FLOW_JS.index("function buildFlow(")]
-        self.assertIn("height = flowView.bottom - y", viewport)
-        self.assertIn("flowEl.clientWidth / flowEl.clientHeight", viewport)
-        self.assertIn('flowEl.setAttribute("viewBox", [x, y, width, height].join(" "));', viewport)
+        self.assertIn('flowEl.setAttribute("viewBox", [0, y, 1200, flowView.bottom - y].join(" "));', viewport)
         self.assertFalse(re.search(r"\b29[24] - ", FLOW_JS))             # 不再按 0–300 的固定画布算
         self.assertEqual(list(map(int, re.findall(r"--flow-h:(\d+)px", HTML))), [232, 248, 272])
 
@@ -226,7 +224,7 @@ class StatusTest(unittest.TestCase):
         self.assertIn("paintNodeStatus();", tick)
         action = FLOW_JS[FLOW_JS.index("function activateFlowNode("):FLOW_JS.index("function fitFlowViewport(")]
         self.assertIn("bindActivate(g, () => activateFlowNode(g));", FLOW_JS)
-        self.assertIn("if (node.dataset.run) openRun(node.dataset.run);", action)
+        self.assertIn("if (node.dataset.run) return openRun(node.dataset.run);", action)
         self.assertIn("if (active) openRun(active.id);", action)
         self.assertIn("else window.orchHarness.focusMember(key);", action)
 

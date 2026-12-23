@@ -295,7 +295,7 @@ p.harness-note { margin:0 }
 .harness-input-row { display:flex; align-items:flex-end; gap:var(--space-1); min-width:0 }
 .harness-compose textarea { flex:1 1 0; min-height:32px; max-height:96px; resize:vertical }
 .harness-compose .harness-actions { justify-content:flex-end }
-@container harness-session (width < 500px) {
+@container harness-session (width < 640px) {
   .harness-compose { grid-template-columns:auto minmax(0,1fr); gap:var(--space-1) var(--space-2) }
   .harness-input-row { grid-column:1 / -1 }
   .harness-compose .harness-actions { margin-inline-start:auto }

@@ -1,7 +1,6 @@
-"""0.7.1 布局规范 §2 的静态检查。"""
+"""外壳布局的静态检查：0.7.5 起是三页（规范 plans/2026-12-23-v075-spec.md §1、§2）。"""
 from html.parser import HTMLParser
 from pathlib import Path
-import re
 import unittest
 
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -13,15 +12,12 @@ class LayoutMarkup(HTMLParser):
         super().__init__()
         self.stack = []
         self.by_id = {}
-        self.event_tab = None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         parent = self.stack[-1][1] if self.stack else {}
         if "id" in attrs:
             self.by_id[attrs["id"]] = (attrs, parent)
-        if tag == "button" and attrs.get("data-view") == "events":
-            self.event_tab = parent.get("id")
         if tag not in VOID_TAGS:
             self.stack.append((tag, attrs))
 
@@ -40,34 +36,39 @@ class TestV071Layout(unittest.TestCase):
         cls.ids = cls.markup.by_id
         cls.app = (UI / "js" / "app.js").read_text(encoding="utf-8")
 
-    def test_stage_structure(self):
-        for name in ("flow-fold", "split-stage"):
+    def test_each_feature_has_one_page(self):
+        for page in ("stage", "page-chat", "page-events"):
+            self.assertEqual(self.ids[page][1]["id"], "pages")
+        for name in ("flow-fold", "tasks-pane"):
             self.assertIn("console", self.ids[name][1]["class"].split())
-        self.assertEqual(self.ids["split-stage"][0]["data-panes"], "both")
-        for name in ("harness", "split-resizer", "tasks-pane"):
-            self.assertEqual(self.ids[name][1]["id"], "split-stage")
-        self.assertIn("workspace", self.ids["tasks-pane"][0]["class"].split())
+        for name, page in (("chat-side", "page-chat"), ("harness", "page-chat"), ("file-preview", "page-chat")):
+            self.assertEqual(self.ids[name][1]["id"], page)
         self.assertEqual(self.ids["harness-board"][1]["id"], "harness")
         self.assertEqual(self.ids["harness-board-grid"][1]["id"], "harness-board")
-        for name in ("harness-resize", "harness-flow-compact", "harness-board-toggle"):
+        for name in ("split-stage", "split-resizer", "flow-summary", "commander-toggle", "clock"):
             self.assertNotIn(name, self.ids)
 
+    def test_only_the_first_page_shows_before_scripts_run(self):
+        self.assertNotIn("hidden", self.ids["stage"][0])
+        for page in ("page-chat", "page-events"):
+            self.assertIn("hidden", self.ids[page][0])
+
     def test_keyboard_shortcuts(self):
-        for name, key in (("pane-chat-toggle", "1"), ("pane-tasks-toggle", "2"), ("harness-grid-toggle", "H")):
+        for name, key in (("chat-side-toggle", "1"), ("file-close", "2"), ("harness-grid-toggle", "H")):
             self.assertEqual(self.ids[name][0]["aria-keyshortcuts"], f"Alt+{key}")
-        self.assertIn("event.altKey", self.app)
-        self.assertRegex(self.app, re.compile(r'"1":paneToggles\.chat, "2":paneToggles\.tasks, h:\$\("harness-grid-toggle"\)'))
+        pages = (UI / "js" / "pages.js").read_text(encoding="utf-8")
+        self.assertIn('["Digit1","Digit2","Digit3"]', pages)
+        self.assertIn("event.ctrlKey", pages)
+        side = (UI / "js" / "conversations.js").read_text(encoding="utf-8")
+        for code in ("Digit1", "Digit2", "KeyH"):
+            self.assertIn(f'event.code === "{code}"', side)
         self.assertEqual(self.ids["flow-compact-toggle"][0]["aria-controls"], "flow-fold")
 
-    def test_events_tab(self):
-        self.assertEqual(self.markup.event_tab, "view-seg")
-        self.assertIn("events", self.ids)
-
-    def test_split_separator(self):
-        attrs = self.ids["split-resizer"][0]
-        self.assertEqual(attrs["role"], "separator")
-        self.assertEqual(attrs["aria-orientation"], "vertical")
-        self.assertEqual(attrs["tabindex"], "0")
+    def test_script_order(self):
+        html = (UI / "index.html").read_text(encoding="utf-8")
+        order = [html.index(f"/ui/js/{name}.js") for name in
+                 ("app", "pages", "commander", "harness", "conversations", "board", "events", "flow", "bays")]
+        self.assertEqual(order, sorted(order))
 
 
 if __name__ == "__main__":

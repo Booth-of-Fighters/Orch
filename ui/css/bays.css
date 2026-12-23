@@ -9,8 +9,6 @@
   container:console / inline-size;--console-gap:var(--space-4);gap:var(--console-gap);
 }
 .console > .flow-fold.collapsed{margin-block-end:calc(-1 * var(--console-gap))}
-.console:has(.split-stage[data-panes="none"]){gap:0}
-.console:has(.split-stage[data-panes="none"]) > .first-run{display:none}
 .character-deck{display:contents}
 .rail{min-width:0;min-height:0;display:grid;grid-template-rows:repeat(2,minmax(0,1fr));gap:var(--space-3)}
 #rail-left{grid-area:left}
@@ -19,17 +17,6 @@
 .stage-toggle[aria-pressed="false"]{color:var(--muted)}
 .more-toggle{font-size:18px;line-height:1}
 .char-badges{display:none}
-.pane-controls{
-  display:flex;align-items:center;gap:var(--space-1);flex:none;margin-inline-start:auto;
-}
-.pane-controls button{
-  min-height:28px;padding-inline:var(--space-2);white-space:nowrap;
-  border-color:var(--line-interactive);background:transparent;
-}
-.pane-controls button:is([aria-pressed="true"],[aria-expanded="true"]){
-  border-color:var(--accent);background:var(--accent-weak);
-}
-.pane-controls button:hover{background:var(--card-hover)}
 #flow-compact-step[data-mode="now"]{color:var(--accent)}
 #flow-compact-step[data-mode="wait"]{color:var(--warn)}
 #flow-compact-step[data-mode="bad"]{color:var(--bad)}
@@ -153,8 +140,6 @@ body[data-page-hidden] .char-breath,body[data-page-hidden] .char-blink{animation
 
 /* ── 历史菜单、确认与撤销 ──────────────────── */
 #more-menu{
-  right:var(--more-right,var(--space-4));top:calc(var(--more-anchor-bottom,var(--topbar-h)) + var(--space-1));
-  max-width:calc(100vw - var(--more-right,var(--space-4)) - var(--space-4));
   gap:var(--space-2);padding:var(--space-2);
   transition:opacity 150ms var(--ease-out),transform 150ms var(--ease-out);
 }
@@ -187,13 +172,9 @@ body[data-page-hidden] .char-breath,body[data-page-hidden] .char-blink{animation
   :root{--rail-w:248px;--flow-h:272px;--events-w:300px;--lane-min:236px}
 }
 @media (max-width:1199px){
-  body{height:auto;min-height:100%;overflow-x:clip;overflow-y:auto}
   .stage{
     grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"left right" "center center";
-    min-height:calc(100vh - var(--topbar-h) - 40px);
   }
-  .split-stage:not([data-panes="none"]){min-height:clamp(360px,70vh,560px)}
-  .flow-fold:has(.is-hero){min-height:clamp(380px,70vh,560px)}
   .rail{grid-template-rows:108px;grid-template-columns:repeat(2,minmax(0,1fr))}
   .char-bay{grid-template-rows:1fr;grid-template-columns:36% minmax(0,1fr)}
   .char-plate{padding:var(--space-2);border-top:0;gap:0;align-content:center}
@@ -229,45 +210,18 @@ body[data-page-hidden] .char-breath,body[data-page-hidden] .char-blink{animation
   .char-badge[data-state="done"]{border-color:var(--ok)}
   .char-badge[data-state="failed"]{border-color:var(--bad)}
 }
-@media (max-width:520px){
-  .broadcast{
-    flex:0 0 auto;height:auto;min-height:40px;flex-wrap:wrap;
-    padding-block:var(--space-2);gap:var(--space-1) var(--space-2);
-  }
-  .broadcast .bc-line{flex:1 0 calc(100% - var(--space-6))}
-  .pane-controls{margin-inline-start:0;max-width:100%;flex-wrap:wrap}
-}
 /* Use the remaining content width after reserving space for the caption buttons. */
-@container topbar (max-width:1120px){
-  .topbar :is(.badge,.sync-label,.clock,.count-full){display:none}
-  .topbar .count-short{display:inline}
+@container topbar (max-width:900px){
+  .topbar .sync-label{display:none}
   .topbar-content{--topbar-gap:var(--space-2)}
 }
-@container topbar (max-width:900px){
-  .topbar .toggle-label,.topbar .commander-dot{display:none}
-  .topbar .commander-icon{display:inline-block;vertical-align:middle}
-  .topbar :is(.stage-toggle,#commander-toggle){width:32px;padding:0}
-  .topbar .count{padding-inline:var(--space-1)}
-  .topbar-content{--topbar-gap:var(--space-1)}
-}
-@container topbar (max-width:552px){
-  .topbar-content{flex-direction:column;align-items:stretch;padding-block:var(--space-1)}
-  .topbar-actions{justify-content:flex-end}
-  .topbar .counts{flex:0 1 auto;min-width:0}
-  .topbar .count,.topbar .count b{min-width:0}
-  .topbar .count b{overflow:hidden;text-overflow:ellipsis}
+@container topbar (max-width:480px){
+  .topbar .proj{max-width:132px}
   .topbar .screen-pill{max-width:96px;min-height:28px}
   .topbar #screen-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
 }
-@container topbar (max-width:400px){
-  .topbar .count-short{
-    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)
-  }
-}
 @media (max-width:720px){
-  :root{--topbar-h:88px}
   .topbar.glass{--topbar-padding:var(--space-3)}
-  .broadcast{padding:0 var(--space-3);gap:var(--space-2)}
   .doctor-bar{flex-wrap:wrap;padding:var(--space-1) var(--space-3)}
 }
 @media (max-width:400px){

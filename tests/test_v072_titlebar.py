@@ -21,28 +21,36 @@ class TestV072Titlebar(unittest.TestCase):
         self.assertIn("env(titlebar-area-width,100vw)", base)
         self.assertRegex(base, r"padding-inline-end:[^;]*var\(--topbar-native-right\)")
 
+    def test_whole_topbar_drags_the_window_except_controls(self):
+        """只让空白占位可拖时，占位高度是 0，窗口就拖不动。"""
+        main = (ROOT / "electron" / "main.js").read_text(encoding="utf-8")
+        self.assertIn("html body .topbar-content { align-self: stretch; app-region: drag; }", main)
+        self.assertEqual(main.count("app-region: drag"), 1)          # 写在 .topbar 上会被反光层继承，盖住按钮
+        controls = re.search(r"([^\n]*)\{ app-region: no-drag; \}", main)[1]
+        for tag in ("button", "a", "input", "select"):
+            self.assertIn(f".topbar {tag}", controls)
+
     def test_topbar_compacts_in_priority_order(self):
         css = (UI / "css" / "bays.css").read_text(encoding="utf-8")
         modes = re.findall(r"@container topbar \(max-width:(\d+)px\)\{\n(.*?)^\}", css, re.M | re.S)
-        status, labels, rows, *_ = modes
-        self.assertGreater(int(status[0]), int(labels[0]))
-        self.assertGreater(int(labels[0]), int(rows[0]))
-        for selector in (".badge", ".sync-label", ".clock"):
-            self.assertIn(selector, status[1])
-        self.assertIn("display:none", status[1])
-        self.assertRegex(labels[1], r"\.toggle-label[^{}]*\{display:none\}")
-        self.assertIn("flex-direction:column", rows[1])
+        status, project_name = modes
+        self.assertGreater(int(status[0]), int(project_name[0]))
+        self.assertRegex(status[1], r"\.sync-label\{display:none\}")
+        self.assertRegex(project_name[1], r"\.proj\{max-width:")
+        self.assertNotIn("flex-direction", status[1] + project_name[1])  # 0.7.5 起顶栏始终一行
+        tokens = (UI / "css" / "tokens.css").read_text(encoding="utf-8")
+        main = (ROOT / "electron" / "main.js").read_text(encoding="utf-8")
+        height = re.search(r"--topbar-h:(\d+)px", tokens)[1]
+        self.assertIn(f"const TITLEBAR_HEIGHT = {height};", main)    # 窗口按钮和顶栏一样高
         project = (UI / "css" / "dialogs.css").read_text(encoding="utf-8")
         self.assertRegex(project, r"\.proj \.proj-name\{[^}]*text-overflow:ellipsis")
 
-    def test_icon_buttons_keep_accessible_names_and_tooltips(self):
+    def test_rail_buttons_keep_accessible_names_and_tooltips(self):
         markup = LayoutMarkup()
         markup.feed((UI / "index.html").read_text(encoding="utf-8"))
-        for button_id, name, shortcut in (
-            ("stage-toggle", "角色舞台", "Alt+C"),
-            ("commander-toggle", "指挥席", "Ctrl+`"),
-        ):
+        for button_id in ("accounts-open", "theme-toggle", "more-toggle"):
             with self.subTest(button=button_id):
-                attrs, _ = markup.by_id[button_id]
-                self.assertEqual(attrs["aria-label"], name)
-                self.assertIn(shortcut, attrs["title"])
+                attrs, parent = markup.by_id[button_id]
+                self.assertEqual(parent["id"], "page-rail")
+                self.assertTrue(attrs["title"])
+        self.assertIn("Alt+C", markup.by_id["stage-toggle"][0]["title"])

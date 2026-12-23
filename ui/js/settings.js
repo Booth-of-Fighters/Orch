@@ -44,7 +44,7 @@ function setTheme(next, origin) {
   applyTheme();
   const duration = reduced ? 150 : 240;
   animateUI(previous, [{opacity:1},{opacity:0}], duration, "--ease-out").finished.then(() => previous.remove(), () => previous.remove());
-  animateUI($("stage"), [{opacity:.72},{opacity:1}], duration, "--ease-out");
+  animateUI($("pages"), [{opacity:.72},{opacity:1}], duration, "--ease-out");
 }
 function toggleTheme(event) {
   const next = themeChoice === "twilight" ? "lumen" : "twilight";

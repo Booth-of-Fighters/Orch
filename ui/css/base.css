@@ -14,7 +14,7 @@ button.danger:hover{border-color:var(--bad)}
 button.ghost{background:transparent}
 button[hidden]{display:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.num,.clock,.count b,.card-time,.ev-time,.chip,.focus-d,.d-sub,.stat-label,.buoy text{font-variant-numeric:tabular-nums}
+.num,.count b,.card-time,.ev-time,.chip,.focus-d,.d-sub,.stat-label,.buoy text{font-variant-numeric:tabular-nums}
 
 /* ── 顶栏 ───────────────────────────────────── */
 .topbar.glass{
@@ -38,14 +38,12 @@ button[hidden]{display:none}
 .topbar .grow{min-width:0}
 .topbar .proj{min-width:32px;min-height:32px}
 .topbar .logo,.topbar .count b{font-weight:400;font-variation-settings:normal}
-.topbar .commander-icon{display:none;width:16px;height:16px}
 .logo,.count b,.welcome-mark{font-family:var(--font-condensed);font-size:24px;font-weight:350;font-variation-settings:"wdth" 82,"wght" 350;line-height:1;letter-spacing:-.01em}
 .logo{display:inline-flex;align-items:center;gap:var(--space-2)}
 .logo img{flex:none}
-.badge{font-size:11px;color:var(--muted);border:1px solid var(--line-2);border-radius:999px;padding:2px 9px;line-height:1.5}
 .proj{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
 .grow{flex:1 1 auto;min-width:8px}
-.sync{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--faint);cursor:default}
+.sync{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);cursor:default}
 .sync-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);animation:pulse 2.4s ease-in-out infinite}
 .sync.bad .sync-dot{background:var(--bad);box-shadow:0 0 8px var(--bad)}
 .sync.bad{color:var(--bad)}
@@ -54,12 +52,8 @@ button[hidden]{display:none}
 .count+.count{border-left:1px solid var(--line)}
 .count span{font-size:11px;color:var(--muted)}
 .count .count-short{display:none}
-.clock{font-family:var(--font-condensed);font-size:11px;font-variation-settings:"wdth" 86,"wght" 400;color:var(--muted)}
 
-/* ── 播报条 ─────────────────────────────────── */
-.broadcast{flex:0 0 40px;height:40px;display:flex;align-items:center;gap:9px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--panel-work);position:relative;z-index:9}
+/* ── 播报：顶栏的动态胶囊，外框样式在 pages.css ── */
 .bc-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--faint);box-shadow:0 0 9px currentColor}
 #bc-text{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.broadcast.clickable #bc-text{cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px}
-#flow-toggle{margin-left:auto;font-size:11px;padding:2px 9px;background:transparent;color:var(--muted)}
 

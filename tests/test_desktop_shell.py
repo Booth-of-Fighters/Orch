@@ -40,7 +40,7 @@ class DashboardHtmlTest(unittest.TestCase):
                   "关闭窗口后要保留指挥台吗？", "收进托盘", "直接退出", "记住这次选择",
                   "已随桌面切换至", "锁定原项目",
                   "已与 orch 指挥台断开连接", "在浏览器打开", "复制地址", "agents.toml 解析失败",
-                  "退出 orch 不会停止它们", "对话只能在桌面版里进行，这里只显示状态"):
+                  "退出 orch 不会停止它们", "对话请在桌面版中进行"):
             self.assertIn(s, HTML, s)
         self.assertNotIn("终端里的 dashboard", HTML)
 

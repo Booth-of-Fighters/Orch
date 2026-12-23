@@ -1,15 +1,6 @@
 /* ── 指挥席入口与设置 ─────────────────────────── */
-#commander-toggle,#settings-dialog button,#settings-dialog select{
+#settings-dialog button,#settings-dialog select{
   min-height:32px;border-color:var(--line-interactive)
-}
-#commander-toggle{flex:none;background:transparent;white-space:nowrap}
-.commander-dot{
-  display:inline-block;width:6px;height:6px;margin-right:var(--space-1);
-  border-radius:50%;background:var(--char-claude);vertical-align:middle
-}
-.commander-decision{
-  flex:none;font-size:11px;line-height:1.5;padding:0 6px;color:var(--warn);
-  border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);border-radius:999px;white-space:nowrap
 }
 .char-badge[data-console="awaiting_approval"]{color:var(--warn);border-color:var(--warn)}
 .char-bay.char-claude[data-console]::before{
@@ -38,9 +29,6 @@
 .settings-version.warn{color:var(--warn)}
 #settings-error{color:var(--bad)}
 @media (max-width:720px){
-  .topbar .sync-label,.topbar .count-full{display:none}
-  .topbar .count-short{display:inline}
-  .topbar .count b{font-size:18px}
   .follow-toast{top:calc(var(--topbar-h) + var(--space-2))}
 }
 @media (prefers-reduced-motion:reduce){
@@ -60,7 +48,7 @@
 ::view-transition-group(root),::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
 #theme-toggle{width:32px;min-height:32px;padding:0;font-size:18px;flex:none;background:transparent}
 .logo,.count b,.welcome-mark{font-weight:300;font-variation-settings:normal;letter-spacing:-.02em}
-.clock,.card-time,.ev-time,.d-sub,.focus-d,.char-state,.install-elapsed{font-family:var(--font-ui);font-variant-numeric:tabular-nums}
+.card-time,.ev-time,.d-sub,.focus-d,.char-state,.install-elapsed{font-family:var(--font-ui);font-variant-numeric:tabular-nums}
 .lane-name,.panel-title,.flow-title,.d-title,.card-title:where(h2),.dialog-card > .card-title,
 #history-title,.doctor-summary h2,.first-run h2,#settings-dialog h2{font-size:18px}
 .welcome h1,.welcome-mark{font-size:24px}

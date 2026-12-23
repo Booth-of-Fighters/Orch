@@ -15,6 +15,8 @@
 <link rel="stylesheet" href="/ui/css/cosmos.css">
 <link rel="stylesheet" href="/ui/css/motion.css">
 <link rel="stylesheet" href="/ui/css/harness.css">
+<link rel="stylesheet" href="/ui/css/events.css">
+<link rel="stylesheet" href="/ui/css/pages.css">
 </head>
 <body>
 <div class="ambient" aria-hidden="true">
@@ -28,16 +30,18 @@
   <div class="topbar-content">
     <div class="topbar-main">
       <span class="logo"><img src="/assets/brand/icon-64.png" alt="" width="22" height="22" hidden onload="this.hidden=false" onerror="this.hidden=true">orch</span>
-      <span class="badge">指挥台</span>
       <button class="proj" id="proj" type="button" aria-haspopup="dialog" aria-expanded="false" title="切换项目（Ctrl+K）">
         <span class="proj-name" id="proj-name">未选择项目</span>
         <span class="proj-lock" id="proj-lock" hidden>锁定</span>
-        <span class="commander-decision" id="proj-decision" hidden>◆ 待确认</span>
         <span class="proj-caret">▾</span>
       </button>
       <span class="grow"></span>
+      <button class="broadcast" id="broadcast" type="button" hidden>
+        <span class="bc-dot" id="bc-dot"></span>
+        <span class="bc-line"><span id="bc-text"></span></span>
+      </button>
+      <span class="grow"></span>
       <span class="sync" id="sync" title="每 1.5 秒同步"><span class="sync-dot"></span><span class="sync-label">同步</span></span>
-      <div class="counts" id="counts"></div>
     </div>
     <div class="topbar-actions">
       <button class="screen-pill" id="screen-pill" type="button" hidden>
@@ -46,32 +50,9 @@
       <button class="pin-btn" id="pin-btn" type="button" hidden aria-pressed="false" title="置顶窗口">
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.6 1.6 14.4 6.4 12.5 8.3 10.9 7.9 7.6 11.2 7.9 12.9 6.4 14.4 1.6 9.6 3.1 8.1 4.8 8.4 8.1 5.1 7.7 3.5 9.6 1.6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.2 10.8 1.8 14.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
       </button>
-      <span class="clock" id="clock">--:--:--</span>
-      <button class="stage-toggle" id="stage-toggle" type="button" title="角色舞台（Alt+C）" aria-label="角色舞台" aria-pressed="true" aria-controls="character-deck"><span aria-hidden="true">◫</span> <span class="toggle-label">角色舞台</span></button>
-      <button id="commander-toggle" type="button" aria-controls="harness" title="前往总指挥对话（Ctrl+`）" aria-label="指挥席">
-        <span class="commander-dot" aria-hidden="true"></span><svg class="commander-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5zm4 5 2 2-2 2m5 0h3"/></svg><span class="toggle-label">指挥席</span>
-      </button>
-      <button id="theme-toggle" type="button" title="切换至晨曦星穹（亮色）" aria-label="切换至晨曦星穹（亮色）">☼</button>
-      <button class="more-toggle" id="more-toggle" type="button" aria-label="更多操作" aria-expanded="false" aria-controls="more-menu">⋯</button>
     </div>
   </div>
 </header>
-
-<div class="broadcast" id="broadcast">
-  <span class="bc-dot" id="bc-dot"></span>
-  <span class="bc-line"><span id="bc-text">星穹指挥台待命中 — 等待下一条指令</span></span>
-  <div class="pane-controls" role="group" aria-label="切换工作区">
-    <button id="flow-compact-toggle" type="button" aria-controls="flow-fold" aria-expanded="false">流转 · <span id="flow-compact-step">待命</span> ▾</button>
-    <button id="pane-chat-toggle" type="button" aria-controls="harness" aria-pressed="true" aria-keyshortcuts="Alt+1" title="显示或收起左侧对话栏（Alt+1）">◧ 对话</button>
-    <button id="pane-tasks-toggle" type="button" aria-controls="tasks-pane" aria-pressed="true" aria-keyshortcuts="Alt+2" title="显示或收起右侧任务栏（Alt+2）">◨ 任务</button>
-  </div>
-  <div class="char-badges" id="char-badges" aria-label="角色状态">
-    <button class="char-badge char-claude" data-badge="claude" data-state="idle" type="button" aria-label="CLAUDE，待命" aria-expanded="false" aria-controls="character-deck">CL</button>
-    <button class="char-badge char-gemini" data-badge="gemini" data-state="idle" type="button" aria-label="GEMINI，待命" aria-expanded="false" aria-controls="character-deck">GM</button>
-    <button class="char-badge char-chatgpt" data-badge="chatgpt" data-state="idle" type="button" aria-label="CHATGPT，待命" aria-expanded="false" aria-controls="character-deck">GP</button>
-    <button class="char-badge char-deepseek" data-badge="deepseek" data-state="idle" type="button" aria-label="DEEPSEEK，待命" aria-expanded="false" aria-controls="character-deck">DS</button>
-  </div>
-</div>
 
 <section class="doctor-bar" id="doctor-bar" aria-labelledby="doctor-title" hidden>
   <div class="doctor-summary">
@@ -89,7 +70,19 @@
   </div>
 </section>
 
-<main class="stage" id="stage">
+<div class="workbench" id="workbench">
+<nav class="page-rail" id="page-rail" aria-label="页面">
+  <span class="page-marker" id="page-marker" aria-hidden="true"></span>
+  <button type="button" data-page="overview" aria-controls="stage" aria-keyshortcuts="Control+1" title="总览（Ctrl+1）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="2.2"/><circle cx="18" cy="5.5" r="2.2"/><circle cx="18" cy="18.5" r="2.2"/><path d="M7 11l9-4.5M7 13l9 4.5"/></svg><span>总览</span></button>
+  <button type="button" data-page="chat" aria-controls="page-chat" aria-keyshortcuts="Control+2" title="对话（Ctrl+2）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 9.5h8M8 12.5h5"/></svg><span>对话</span></button>
+  <button type="button" data-page="events" aria-controls="page-events" aria-keyshortcuts="Control+3" title="事件（Ctrl+3）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v16"/><circle cx="6" cy="7" r="1.8"/><circle cx="6" cy="16" r="1.8"/><path d="M11 7h9M11 16h6"/></svg><span>事件</span></button>
+  <span class="page-rail-gap"></span>
+  <button type="button" id="accounts-open" aria-haspopup="dialog" aria-controls="accounts-dialog" title="账号与额度"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.5-6 7-6s6.2 2 7 6"/></svg><span>账号</span></button>
+  <button id="theme-toggle" type="button" title="切换至晨曦星穹（亮色）" aria-label="切换至晨曦星穹（亮色）">☼</button>
+  <button class="more-toggle" id="more-toggle" type="button" aria-label="更多操作" title="设置与更多" aria-expanded="false" aria-controls="more-menu">⋯</button>
+</nav>
+<div class="pages" id="pages">
+<section class="page stage" id="stage" data-page="overview" aria-label="总览">
   <div class="character-deck" id="character-deck">
     <aside class="rail" id="rail-left" aria-label="左侧角色">
       <div class="char-bay glass char-claude" data-char="claude" data-state="idle">
@@ -173,7 +166,7 @@
     </aside>
   </div>
   <div class="console">
-<div class="flow-fold collapsed" id="flow-fold" inert><div class="flow-clip">
+<div class="flow-fold" id="flow-fold"><div class="flow-clip">
 <section class="flow-wrap glass" id="flow-wrap">
   <div class="flow-header">
     <h2 class="flow-title">协作流转</h2>
@@ -189,19 +182,8 @@
   <div class="flow-canvas">
     <svg id="flow" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid meet" role="group" aria-label="协作流转图"></svg>
     <div class="flow-idle" id="flow-idle" hidden>
-      <p>星图已就位，全员待命中 (｡-ω-)zzz · 打开「对话」直接交代需求</p>
-      <button type="button" class="btn-primary" data-restore-panes="chat">打开对话栏</button>
-    </div>
-  </div>
-  <div class="flow-summary glass" id="flow-summary" hidden>
-    <section class="flow-recent" aria-labelledby="flow-recent-title">
-      <h3 id="flow-recent-title">最近事件</h3>
-      <div class="events" id="flow-events"></div>
-    </section>
-    <div class="flow-restore" role="group" aria-label="恢复工作区">
-      <button type="button" data-restore-panes="chat">只看对话</button>
-      <button type="button" data-restore-panes="tasks">只看任务</button>
-      <button type="button" data-restore-panes="both">双栏并排</button>
+      <p>全员待命中 (｡-ω-)zzz · 去「对话」直接交代需求</p>
+      <button type="button" class="btn-primary" data-goto-page="chat">开始对话</button>
     </div>
   </div>
 </section>
@@ -217,7 +199,7 @@
     </li>
     <li>
       <h3>开始真正的 AI 协作</h3>
-      <p>在项目目录打开终端运行 <code>claude</code>，直接说你的需求——<code>CLAUDE.md</code> 已自动写好分工，Claude 会自己调用 <code>orch plan</code> 和 <code>orch dispatch</code>。</p>
+      <p>到「对话」页直接说你的需求。<code>CLAUDE.md</code> 已自动写好分工，总指挥会自己出方案和派活。习惯命令行的话，也可以在项目目录运行 <code>claude</code>。</p>
       <div class="first-run-actions">
         <button id="first-run-copy" type="button">复制启动命令</button>
         <button id="first-run-reveal" type="button" hidden>打开项目目录</button>
@@ -231,43 +213,103 @@
   </ol>
 </section>
 
-<div id="split-stage" class="split-stage" data-panes="both" data-foreground="chat">
-  <section id="harness" class="harness glass" aria-label="对话栏">
+  <section class="workspace" id="tasks-pane" aria-label="任务栏">
+    <div class="board-bar">
+      <div class="seg" id="view-seg" role="group" aria-label="任务看板视图">
+        <button type="button" data-view="agents">按成员</button><button type="button" data-view="tasks">按任务</button>
+      </div>
+      <span class="board-hint" id="view-hint"></span>
+      <div class="counts" id="counts"></div>
+      <div class="char-badges" id="char-badges" aria-label="角色状态">
+        <button class="char-badge char-claude" data-badge="claude" data-state="idle" type="button" aria-label="CLAUDE，待命" aria-expanded="false" aria-controls="character-deck">CL</button>
+        <button class="char-badge char-gemini" data-badge="gemini" data-state="idle" type="button" aria-label="GEMINI，待命" aria-expanded="false" aria-controls="character-deck">GM</button>
+        <button class="char-badge char-chatgpt" data-badge="chatgpt" data-state="idle" type="button" aria-label="CHATGPT，待命" aria-expanded="false" aria-controls="character-deck">GP</button>
+        <button class="char-badge char-deepseek" data-badge="deepseek" data-state="idle" type="button" aria-label="DEEPSEEK，待命" aria-expanded="false" aria-controls="character-deck">DS</button>
+      </div>
+      <button class="stage-toggle" id="stage-toggle" type="button" title="显示或收起角色立绘（Alt+C）" aria-pressed="true" aria-controls="character-deck">立绘</button>
+      <button id="flow-compact-toggle" type="button" aria-controls="flow-fold" aria-expanded="true" title="显示或收起协作流转图">流转 · <span id="flow-compact-step">待命</span></button>
+    </div>
+    <div class="board">
+      <div class="lanes" id="lanes"></div>
+      <div class="threads glass" id="threads" hidden></div>
+    </div>
+  </section>
+  </div>
+</section>
+
+<section class="page chat-page" id="page-chat" data-page="chat" aria-label="对话" hidden>
+  <aside class="chat-side glass" id="chat-side" aria-label="对话侧栏">
+    <button type="button" id="conversation-new">＋ 新对话</button>
+    <div class="seg" id="side-seg" role="group" aria-label="侧栏内容">
+      <button type="button" data-side="history">对话</button><button type="button" data-side="files">项目</button>
+    </div>
+    <div class="side-pane" id="side-history">
+      <div id="conversation-list"></div>
+      <section class="side-claude" id="side-claude" aria-labelledby="side-claude-title" hidden>
+        <h3 id="side-claude-title">Claude 应用</h3>
+        <button type="button" id="claude-handoff" title="停下这里的 Claude，在 Claude 应用里接着聊">转到应用里继续</button>
+        <button type="button" id="claude-sessions-toggle" aria-expanded="false" aria-controls="claude-sessions">查看应用里的会话</button>
+        <div id="claude-sessions" hidden></div>
+        <label class="settings-check"><input class="settings-switch" type="checkbox" role="switch" id="claude-inherit" aria-describedby="claude-inherit-help">新会话自动带入 orch 进展</label>
+        <p id="claude-inherit-help">在应用里为本项目开新会话时，自动带入这里的对话和任务进展（写入 .claude/settings.local.json，关闭即移除）。</p>
+      </section>
+    </div>
+    <div class="side-pane" id="side-files" hidden>
+      <div id="file-tree" role="tree" aria-label="项目文件"></div>
+    </div>
+  </aside>
+  <section id="harness" class="harness glass" aria-label="对话">
     <div class="harness-nav">
-      <h2>对话对象</h2>
+      <button type="button" id="chat-side-toggle" class="chat-tool" aria-controls="chat-side" aria-expanded="true" aria-keyshortcuts="Alt+1" title="显示或收起侧栏（Alt+1）" aria-label="侧栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M9.5 5v14"/></svg></button>
       <div id="harness-people" class="harness-people" role="group" aria-label="对话对象"></div>
+      <div class="seg fold-seg" id="fold-seg" role="group" aria-label="回复显示方式">
+        <button type="button" data-fold="text" title="只看文字：步骤和代码都收成一行">只看文字</button><button type="button" data-fold="code" title="默认：步骤各一行，超过 8 行的代码收起">折叠代码</button><button type="button" data-fold="all" title="全部展开">全部展开</button>
+      </div>
       <button type="button" id="harness-grid-toggle" aria-controls="harness-board" aria-pressed="false" aria-keyshortcuts="Alt+H" title="四个成员的对话并排显示（Alt+H）">⊞ 四栏</button>
     </div>
-    <p id="harness-readonly" class="harness-readonly" hidden>对话只能在桌面版里进行，这里只显示状态</p>
+    <div id="harness-readonly" class="harness-web" hidden>
+      <h2>对话请在桌面版中进行</h2>
+      <p>网页副屏只同步成员状态。查看进度或任务日志，请到其他页面。</p>
+      <div><button type="button" data-goto="overview">查看总览</button><button type="button" data-goto="events">查看事件</button></div>
+    </div>
     <p id="harness-feedback" class="harness-feedback" role="status" hidden></p>
+    <div id="claude-news" class="claude-news" role="status" hidden>
+      <span id="claude-news-text"></span>
+      <button type="button" id="claude-news-sync">同步过来</button>
+    </div>
     <div id="harness-main" class="harness-main"></div>
     <div id="harness-board" class="harness-board" hidden>
       <div id="harness-board-people" class="harness-people" role="group" aria-label="切换对话栏"></div>
       <div id="harness-board-grid" class="harness-board-grid" aria-label="成员对话"></div>
     </div>
   </section>
-  <div id="split-resizer" role="separator" aria-label="调整对话栏宽度" aria-orientation="vertical" aria-controls="harness" tabindex="0"></div>
-  <section class="workspace" id="tasks-pane" aria-label="任务栏">
-    <div class="board-bar">
-      <div class="seg" id="view-seg" role="group" aria-label="任务栏视图">
-        <button type="button" data-view="agents">按成员</button><button type="button" data-view="tasks">按任务</button><button type="button" data-view="events">事件流</button>
-      </div>
-      <span class="board-hint" id="view-hint"></span>
-      <button type="button" id="side-events-toggle" aria-controls="events-panel" aria-pressed="false" hidden>侧栏事件流</button>
-      <button type="button" class="board-action" id="accounts-open" aria-haspopup="dialog" aria-controls="accounts-dialog">账号与额度</button>
+  <aside class="file-preview glass" id="file-preview" aria-label="文件预览" hidden>
+    <div class="file-head">
+      <span class="file-path" id="file-path"></span>
+      <button type="button" id="file-cite" title="把文件路径写进输入框">引用</button>
+      <button type="button" id="file-close" aria-label="关闭预览" aria-keyshortcuts="Alt+2" title="关闭预览（Alt+2）">✕</button>
     </div>
-    <div class="board">
-      <div class="lanes" id="lanes"></div>
-      <div class="threads glass" id="threads" hidden></div>
-      <section class="events-panel glass" id="events-panel" aria-label="事件流" hidden>
-        <div class="panel-title" id="events-panel-title" hidden>事件流</div>
-        <div class="events" id="events"></div>
-      </section>
-    </div>
-  </section>
-</div>
+    <p class="file-note" id="file-note" role="status" hidden></p>
+    <pre id="file-body" tabindex="0"></pre>
+  </aside>
+</section>
+
+<section class="page events-page" id="page-events" data-page="events" aria-label="事件" hidden>
+  <div class="events-bar glass">
+    <input type="search" id="events-search" placeholder="搜索标题、成员或任务编号" aria-label="搜索事件" autocomplete="off" spellcheck="false">
+    <select id="events-agent" aria-label="成员"><option value="">全部成员</option></select>
+    <select id="events-type" aria-label="类型"><option value="">全部类型</option><option value="plan">方案</option><option value="dispatch">派活</option><option value="accept">验收</option><option value="review">审查</option><option value="call">调用</option></select>
+    <select id="events-status" aria-label="状态"><option value="">全部状态</option><option value="running">进行中</option><option value="done">已完成</option><option value="bad">异常</option><option value="stopped">已中止</option></select>
+    <span id="events-count" role="status"></span>
   </div>
-</main>
+  <div class="events-body">
+    <section class="events-panel glass" id="events-panel" aria-label="事件时间线"><div class="events" id="events"></div></section>
+    <div class="events-preview glass" id="events-preview"><p class="events-preview-empty">点左边一条事件，在这里看日志、产出和回执</p></div>
+  </div>
+</section>
+<span class="page-sweep" id="page-sweep" aria-hidden="true"></span>
+</div>
+</div>
 
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-hidden="true" inert>
@@ -505,10 +547,13 @@
 <div class="toast" id="toast" role="status"></div>
 
 <script src="/ui/js/app.js"></script>
+<script src="/ui/js/pages.js"></script>
 <script src="/ui/js/commander.js"></script>
 <script src="/ui/js/harness.js"></script>
+<script src="/ui/js/conversations.js"></script>
 <script src="/ui/js/settings.js"></script>
 <script src="/ui/js/board.js"></script>
+<script src="/ui/js/events.js"></script>
 <script src="/ui/js/flow.js"></script>
 <script src="/ui/js/dialogs.js"></script>
 <script src="/ui/js/install.js"></script>

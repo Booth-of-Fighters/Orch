@@ -4115,7 +4115,9 @@ def _remove_runtime(path: Path, token: str) -> None:
 
 
 _HARNESS_METHODS = ("list", "start", "send", "upload", "decide", "interrupt", "stop", "set_permission",
-                    "events", "to_task", "models", "set_model", "set_default_model")
+                    "events", "to_task", "models", "set_model", "set_default_model",
+                    "conversations", "new_conversation", "open_conversation", "files", "file",
+                    "app_sessions", "adopt", "handoff", "app_progress", "sync_app", "inherit", "set_inherit")
 _HARNESS_UNAVAILABLE = "会话驱动暂不可用"
 _BAD_RUNTIME_PARAMS = "bad_params:"
 _HARNESS_BUILTIN_MODELS = {
@@ -4169,6 +4171,7 @@ class _RuntimeHarness:
         self.state = state
         self._keys: set[tuple[str, str]] = set()
         self._lock = threading.RLock()
+        self._relay_lock = threading.Lock()
         self._make_session = make_session
         self.pool = pool_type(self._factory)
         self._pool_start = getattr(self.pool, "start", None)
@@ -4367,8 +4370,7 @@ class _RuntimeHarness:
                          "protocol": session.protocol if session else "stream",
                          "model": getattr(session, "current_model", None),
                          "selected": override or default, "default": default, "cli": cli,
-                         "resumable": bool(resumable) or
-                         (ctx.orch / "harness" / f"{agent}.jsonl").is_file()})
+                         "resumable": bool(resumable) or self._has_conversation(ctx, agent)})
         return rows
 
     def start(self, project, agent, resume):
@@ -4472,6 +4474,169 @@ class _RuntimeHarness:
             output.write("\n\n".join([*fields, body.rstrip()]) + "\n")
         return {"path": ctx.rel(path)}
 
+    # ── 对话与历史 ──
+
+    @staticmethod
+    def _has_conversation(ctx, agent):
+        from harness import conversations
+
+        try:
+            info = conversations.describe(conversations.journal(ctx.root, agent))
+        except OSError:
+            return False
+        return bool(info["turns"] or info["session_id"])
+
+    def _member(self, project, agent):
+        ctx, agents = self._project(project)
+        if not isinstance(agent, str) or agent not in agents:
+            raise ValueError("找不到会话成员")
+        return ctx, agents[agent]
+
+    def _claude_member(self, project, agent):
+        ctx, cfg = self._member(project, agent)
+        if _command_name(cfg.get("cmd")) != "claude":
+            raise ValueError("只有 Claude 的对话能和 Claude 应用联动")
+        return ctx
+
+    def _switch(self, project, agent, change):
+        """停下当前会话，换掉记录文件。转发线程同时停一下，免得旧会话的尾巴落进新对话。"""
+        with self._lock:
+            session = self.pool.session(project, agent)
+            if session is not None and session.state() in ("starting", "responding", "awaiting_approval"):
+                raise ValueError("正在回答，先等它说完或中断，再切换对话")
+            if session is not None:
+                session.stop()
+            with self._relay_lock:
+                if not self.pool.discard(project, agent):
+                    raise ValueError("会话还没完全停下，请再试一次")
+                self._keys.discard((project, agent))
+                change()
+        return {"ok": True}
+
+    def conversations(self, project):
+        from harness import conversations
+
+        ctx, agents = self._project(project)
+        return [row for agent, cfg in agents.items()
+                if _command_name(cfg.get("cmd")) in _HARNESS_BUILTIN_MODELS
+                for row in conversations.listing(ctx.root, agent)]
+
+    def new_conversation(self, project, agent):
+        from harness import conversations
+
+        ctx, _ = self._member(project, agent)
+        return self._switch(project, agent, lambda: conversations.start_fresh(ctx.root, agent))
+
+    def open_conversation(self, project, agent, id):
+        from harness import conversations
+
+        ctx, _ = self._member(project, agent)
+        if id == conversations.CURRENT:
+            return {"ok": True}
+        return self._switch(project, agent, lambda: conversations.reopen(ctx.root, agent, id))
+
+    def files(self, project, path=""):
+        from harness import project_files
+
+        return project_files.list_dir(self._project(project)[0].root, path)
+
+    def file(self, project, path):
+        from harness import project_files
+
+        return project_files.read_file(self._project(project)[0].root, path)
+
+    # ── 和 Claude 应用联动 ──
+
+    def app_sessions(self, project, agent):
+        from harness import claude_sessions, conversations
+
+        ctx = self._claude_member(project, agent)
+        own = {row["session_id"] for row in conversations.listing(ctx.root, agent) if row["session_id"]}
+        return [row for row in claude_sessions.list_sessions(ctx.root, exclude=own)
+                if not row["entrypoint"].startswith("sdk")]
+
+    def adopt(self, project, agent, session_id):
+        from harness import claude_sessions, conversations
+
+        ctx = self._claude_member(project, agent)
+        path = claude_sessions.session_file(ctx.root, session_id)
+        if path is None:
+            raise ValueError("找不到这个 Claude 会话，可能已经被删掉了")
+        title = next((row["title"] for row in claude_sessions.list_sessions(ctx.root, limit=200)
+                      if row["id"] == session_id), None)
+        recent = [conversations.message_event(item) for item in claude_sessions.read_messages(path, limit=20)]
+        return self._switch(project, agent, lambda: conversations.start_fresh(
+            ctx.root, agent, title=title, session_id=session_id, messages=recent))
+
+    def _linked(self, project, agent):
+        from harness import claude_sessions, conversations
+
+        ctx = self._claude_member(project, agent)
+        try:
+            info = conversations.describe(conversations.journal(ctx.root, agent))
+        except OSError:
+            return ctx, None, None
+        path = claude_sessions.session_file(ctx.root, info["session_id"])
+        return ctx, info, path
+
+    def handoff(self, project, agent):
+        """把当前对话交给 Claude 应用：先停 orch 这边的进程，避免两边同时写同一个会话。"""
+        with self._lock:
+            _, info, path = self._linked(project, agent)
+            if path is None:
+                raise ValueError("这段对话还没有可以接手的内容，先在这里和 Claude 说一句")
+            session = self.pool.session(project, agent)
+            if session is not None:
+                if session.state() in ("starting", "responding", "awaiting_approval"):
+                    raise ValueError("Claude 正在回答，等它说完或中断后再交给应用")
+                session.stop()
+        return {"session_id": info["session_id"], "command": f"claude --resume {info['session_id']}"}
+
+    def _app_news(self, project, agent):
+        from harness import claude_link, claude_sessions
+
+        ctx, info, path = self._linked(project, agent)
+        session = self.pool.session(project, agent)
+        if path is None or (session is not None and session.state() not in ("sleeping", "exited")):
+            return []       # orch 自己的进程开着时，新内容就是它写的
+        try:
+            if path.stat().st_mtime <= info["updated"] + 2:
+                return []
+        except OSError:
+            return []       # 刚在 Claude 应用里删掉
+        # orch 自己最后那条，两边记的时间会差一点：刚过边界的按内容去重，不按时间丢
+        own = {text.strip() for _, text in claude_link.recent_messages(ctx.root, agent, limit=4)}
+        return [item for item in claude_sessions.read_messages(path, after=info["updated"])
+                if not item["text"].startswith("[Request interrupted")
+                and not (item["at"] <= info["updated"] + 2 and item["text"].strip() in own)]
+
+    def app_progress(self, project, agent):
+        return {"count": len(self._app_news(project, agent))}
+
+    def sync_app(self, project, agent):
+        with self._lock:
+            news = self._app_news(project, agent)
+            if news:
+                self._track(project, agent)
+                session = (self.pool.session(project, agent)
+                           or self._factory(project, agent, self._permission(project, agent)))
+                session.import_messages(news)
+        return {"ok": True, "count": len(news)}
+
+    def inherit(self, project):
+        from harness import claude_link
+
+        return {"enabled": claude_link.inherit_enabled(self._project(project)[0].root)}
+
+    def set_inherit(self, project, enabled):
+        from harness import claude_link
+
+        if type(enabled) is not bool:
+            raise ValueError(_BAD_RUNTIME_PARAMS + "enabled 必须是布尔值")
+        root = self._project(project)[0].root
+        claude_link.set_inherit(root, enabled, self_argv("--root", str(root)))
+        return {"ok": True, "enabled": enabled}
+
     def _sessions(self):
         with self._lock:
             keys = tuple(self._keys)
@@ -4494,18 +4659,45 @@ class _RuntimeHarness:
                 current = {}
                 for project, agent, session in self._sessions():
                     key = project, agent
-                    previous, since = cursors.get(key, (None, 0))
-                    events, seq, reset = session.events_since(since)
-                    if previous != id(session) and (reset or seq < since):
-                        events, seq, _ = session.events_since(0)
-                    current[key] = id(session), seq
-                    for event in events:
-                        bridge.emit("harness.event", {"project": project, "agent": agent, "event": event})
+                    with self._relay_lock:
+                        if self.pool.session(project, agent) is not session:
+                            continue
+                        previous, since = cursors.get(key, (None, 0))
+                        events, seq, reset = session.events_since(since)
+                        if previous != id(session) and (reset or seq < since):
+                            events, seq, _ = session.events_since(0)
+                        current[key] = id(session), seq
+                        for event in events:
+                            bridge.emit("harness.event", {"project": project, "agent": agent, "event": event})
                 cursors = current
             except BrokenPipeError:
                 return
             except Exception as exc:
                 runtime_log(f"转发会话事件失败：{exc}")
+
+
+def cmd_handoff(ctx: Ctx, a):
+    """打印 orch 里总指挥 Claude 的进展；--hook 是给 Claude 的 SessionStart hook 用的，出错也不能挡住会话。"""
+    from harness import claude_link
+
+    if a.hook and (os.environ.get("ORCH_SESSION") or os.environ.get("ORCH_RUN_ID")):
+        return      # orch 自己起的 Claude 本来就在这段对话里
+    sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        agents = ctx.cfg.get("agents", {})
+        commander = roles.load_roles(ctx.cfg)["commander"]
+        agent = commander if _command_name(agents.get(commander, {}).get("cmd")) == "claude" else \
+            next((key for key, cfg in agents.items() if _command_name(cfg.get("cmd")) == "claude"), "claude")
+        text = claude_link.handoff_text(ctx.root, agent, ctx.list_runs(50), cli_name())
+    except Exception as exc:
+        if not a.hook:
+            raise
+        runtime_log(f"生成交接内容失败：{exc}")
+        return
+    if text:
+        print(text)
+    elif not a.hook:
+        print("orch 里还没有可以交接的内容。")
 
 
 def cmd_runtime(ctx: Ctx, a):
@@ -4662,6 +4854,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int)
     s.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
 
+    s = sub.add_parser("handoff", help="打印 orch 里总指挥 Claude 的进展，给新会话接手用")
+    s.add_argument("--hook", action="store_true", help=argparse.SUPPRESS)
+
     s = sub.add_parser("runtime", help="启动桌面运行时")
     s.add_argument("--port", type=int)
 
@@ -4686,7 +4881,7 @@ def main():
         "init": cmd_init, "doctor": cmd_doctor, "run": cmd_run, "plan": cmd_plan,
         "dispatch": cmd_dispatch, "review": cmd_review, "status": cmd_status,
         "logs": cmd_logs, "wait": cmd_wait, "stop": cmd_stop, "quota": cmd_quota,
-        "dashboard": cmd_dashboard, "clear": cmd_clear, "runtime": cmd_runtime, "_worker": cmd_worker,
+        "dashboard": cmd_dashboard, "clear": cmd_clear, "runtime": cmd_runtime, "handoff": cmd_handoff, "_worker": cmd_worker,
     }[a.cmd](ctx, a)
 
 

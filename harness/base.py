@@ -155,6 +155,7 @@ class Session:
         self._ready = self._busy = self._interrupted = self._stopping = False
         self._one_shot_result = None
         self._session_ids = {}
+        self._fresh = self._fork = False
         self.last_activity_at = time.time()
 
     def _load_journal(self):
@@ -177,8 +178,11 @@ class Session:
                         continue
                     replay.append(event)
                     self._seq = max(self._seq, event["seq"])
-                    if event.get("type") == "init" and event.get("backend") and event.get("session_id"):
+                    if event["type"] == "conversation":
+                        self._fresh = bool(event.get("fresh"))
+                    elif event["type"] == "init" and event.get("backend") and event.get("session_id"):
                         self._session_ids[event["backend"]] = event["session_id"]
+                        self._fresh, self._fork = False, bool(event.get("fork"))
         except FileNotFoundError:
             pass
         except OSError as exc:
@@ -195,6 +199,16 @@ class Session:
             if seq > self._seq or seq < first - 1:
                 return list(self._events), self._seq, True
             return [event for event in self._events if event["seq"] > seq], self._seq, False
+
+    def import_messages(self, messages) -> int:
+        """把在别处（Claude 应用）进行的几轮补进记录；只记录，不会再发给 CLI。"""
+        from .conversations import message_event
+
+        with self._lock:
+            self._load_journal()
+            for item in messages:
+                self._emit(message_event(item))
+            return len(messages)
 
     def _record(self, event):
         self._seq += 1
@@ -254,7 +268,7 @@ class Session:
             self._tools.clear()
             self._reviewed_tools.clear()
             self._ready = self._busy = self._interrupted = False
-            self._resume = resume
+            self._resume = resume and not self._fresh
             self._set_state("starting")
             self._start_stream()
 
@@ -264,6 +278,7 @@ class Session:
     def _init_event(self, backend, session_id=None, **fields):
         if session_id:
             self._session_ids[backend] = session_id
+            self._fresh = self._fork = False
         model = fields.get("model")
         if isinstance(model, str) and model:
             self.current_model = model
