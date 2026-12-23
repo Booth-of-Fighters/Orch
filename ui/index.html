@@ -199,7 +199,7 @@
     </li>
     <li>
       <h3>开始真正的 AI 协作</h3>
-      <p>在项目目录打开终端运行 <code>claude</code>，直接说你的需求——<code>CLAUDE.md</code> 已自动写好分工，Claude 会自己调用 <code>orch plan</code> 和 <code>orch dispatch</code>。</p>
+      <p>到「对话」页直接说你的需求。<code>CLAUDE.md</code> 已自动写好分工，总指挥会自己出方案和派活。习惯命令行的话，也可以在项目目录运行 <code>claude</code>。</p>
       <div class="first-run-actions">
         <button id="first-run-copy" type="button">复制启动命令</button>
         <button id="first-run-reveal" type="button" hidden>打开项目目录</button>
@@ -239,7 +239,7 @@
 
 <section class="page chat-page" id="page-chat" data-page="chat" aria-label="对话" hidden>
   <aside class="chat-side glass" id="chat-side" aria-label="对话侧栏">
-    <button type="button" class="btn-primary" id="conversation-new">＋ 新对话</button>
+    <button type="button" id="conversation-new">＋ 新对话</button>
     <div class="seg" id="side-seg" role="group" aria-label="侧栏内容">
       <button type="button" data-side="history">对话</button><button type="button" data-side="files">项目</button>
     </div>
@@ -247,11 +247,11 @@
       <div id="conversation-list"></div>
       <section class="side-claude" id="side-claude" aria-labelledby="side-claude-title" hidden>
         <h3 id="side-claude-title">Claude 应用</h3>
-        <button type="button" id="claude-handoff" title="停下这里的 Claude，在 Claude 应用里接着这段对话">在 Claude 应用里继续</button>
-        <button type="button" id="claude-sessions-toggle" aria-expanded="false" aria-controls="claude-sessions">把应用里的会话接过来</button>
+        <button type="button" id="claude-handoff" title="停下这里的 Claude，在 Claude 应用里接着聊">转到应用里继续</button>
+        <button type="button" id="claude-sessions-toggle" aria-expanded="false" aria-controls="claude-sessions">查看应用里的会话</button>
         <div id="claude-sessions" hidden></div>
-        <label class="settings-check"><input class="settings-switch" type="checkbox" role="switch" id="claude-inherit" aria-describedby="claude-inherit-help">应用新会话自动继承</label>
-        <p id="claude-inherit-help">开启后，在 Claude 应用里给这个项目开新会话，会自动带上 orch 的最近对话和任务进展。只在本项目的 .claude/settings.local.json 里加一条，关掉就删除。</p>
+        <label class="settings-check"><input class="settings-switch" type="checkbox" role="switch" id="claude-inherit" aria-describedby="claude-inherit-help">新会话自动带入 orch 进展</label>
+        <p id="claude-inherit-help">在应用里为本项目开新会话时，自动带入这里的对话和任务进展（写入 .claude/settings.local.json，关闭即移除）。</p>
       </section>
     </div>
     <div class="side-pane" id="side-files" hidden>
@@ -263,11 +263,15 @@
       <button type="button" id="chat-side-toggle" class="chat-tool" aria-controls="chat-side" aria-expanded="true" aria-keyshortcuts="Alt+1" title="显示或收起侧栏（Alt+1）" aria-label="侧栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M9.5 5v14"/></svg></button>
       <div id="harness-people" class="harness-people" role="group" aria-label="对话对象"></div>
       <div class="seg fold-seg" id="fold-seg" role="group" aria-label="回复显示方式">
-        <button type="button" data-fold="text" title="只看文字：步骤和代码都收成一行">只看文字</button><button type="button" data-fold="code" title="折叠代码：步骤各一行，长代码收起">折叠代码</button><button type="button" data-fold="all" title="全部展开">全部展开</button>
+        <button type="button" data-fold="text" title="只看文字：步骤和代码都收成一行">只看文字</button><button type="button" data-fold="code" title="默认：步骤各一行，超过 8 行的代码收起">折叠代码</button><button type="button" data-fold="all" title="全部展开">全部展开</button>
       </div>
       <button type="button" id="harness-grid-toggle" aria-controls="harness-board" aria-pressed="false" aria-keyshortcuts="Alt+H" title="四个成员的对话并排显示（Alt+H）">⊞ 四栏</button>
     </div>
-    <p id="harness-readonly" class="harness-readonly" hidden>对话只能在桌面版里进行，这里只显示状态</p>
+    <div id="harness-readonly" class="harness-web" hidden>
+      <h2>对话请在桌面版中进行</h2>
+      <p>网页副屏只同步成员状态。查看进度或任务日志，请到其他页面。</p>
+      <div><button type="button" data-goto="overview">查看总览</button><button type="button" data-goto="events">查看事件</button></div>
+    </div>
     <p id="harness-feedback" class="harness-feedback" role="status" hidden></p>
     <div id="claude-news" class="claude-news" role="status" hidden>
       <span id="claude-news-text"></span>

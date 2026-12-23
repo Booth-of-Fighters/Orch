@@ -21,7 +21,7 @@
 .focus-k{font-size:11px;color:var(--c);letter-spacing:.06em}
 .focus-t{font-size:13px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
 .focus-d{font-size:11px;color:var(--muted);margin-top:3px}
-.focus.idle{font-size:11px;color:var(--faint)}
+.focus.idle{font-size:11px;color:var(--muted)}
 .cards{flex:1 1 auto;display:flex;flex-direction:column;gap:8px;padding:10px;overflow-y:auto;min-height:0}
 .card{position:relative;border:1px solid var(--glass-float-line);border-left:3px solid var(--faint);border-radius:8px;background:var(--glass-card);padding:8px 10px 7px;cursor:pointer}
 .card:hover{border-color:var(--line-2);background:var(--card-hover)}
@@ -38,7 +38,7 @@
 .tag.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
 .tag.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
 .tag.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
-.empty{padding:18px 12px;text-align:center;font-size:11px;color:var(--faint)}
+.empty{padding:18px 12px;text-align:center;font-size:11px;color:var(--muted)}
 /* ── 账号与额度 ─────────────────────────────── */
 .dialog-layer .dialog-card.accounts-card{width:800px;max-height:calc(100vh - 48px);overflow:auto;overscroll-behavior:contain}
 .accounts-head{display:flex;align-items:center;gap:var(--space-3)}
@@ -120,7 +120,7 @@
 .events{flex:1 1 auto;min-height:0;overflow-y:auto;padding:var(--space-1) 0}
 .ev{display:grid;grid-template-columns:62px 14px minmax(0,1fr);gap:6px;align-items:start;padding:5px 14px;font-size:13px;line-height:1.55;cursor:pointer}
 .ev:hover{background:color-mix(in srgb,var(--white) 2.5%,transparent)}
-.ev-time{font-family:var(--font-mono);font-size:11px;color:var(--faint);padding-top:1px}
+.ev-time{font-family:var(--font-mono);font-size:11px;color:var(--muted);padding-top:1px}
 .ev-icon{font-size:11px;text-align:center;color:var(--muted)}
 .ev.end.ok .ev-icon{color:var(--ok)}
 .ev.end.bad .ev-icon{color:var(--bad)}

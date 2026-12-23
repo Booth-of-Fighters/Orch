@@ -4,5 +4,6 @@
 .events-bar #events-count{margin-inline-start:auto;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .ev-day{padding:var(--space-1) 0}
 .ev-day h3{position:sticky;top:0;z-index:10;margin:0;padding:var(--space-2) var(--space-3);font-size:11px;font-weight:500;color:var(--muted);background:var(--panel)}
-.ev.sel{background:var(--accent-weak)}
+.ev.sel{background:var(--accent-weak);box-shadow:inset 2px 0 0 var(--accent)}
+.events-bar input::placeholder{color:var(--muted);opacity:1}
 #events{flex:1 1 auto;min-height:0;overflow-y:auto;padding:var(--space-1) 0}

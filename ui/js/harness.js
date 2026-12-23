@@ -135,7 +135,7 @@
         ? "先处理上面的确认卡；也可以接着写，发送时会排进下一条"
         : recipient + " 正在处理，可以接着写，发送时会排进下一条"
       : "给 " + recipient + " 下达指令（Enter 发送，Shift+Enter 换行）";
-    view.input.placeholder = view.compact ? "给 " + recipient + " 发消息…" : full;
+    view.input.placeholder = running ? full : "给 " + recipient + (view.compact ? " 发消息…" : " 发消息（Enter 发送）");
     view.input.title = full;
     view.send.textContent = running ? "排进下一条" : "发送";
     view.send.title = running ? "等本轮回应完再发（Enter）" : "发送（Enter）";
@@ -1146,7 +1146,7 @@
   function codeBlock(owner, key, text, language) {
     const lines = text.split("\n").length;
     const summary = el("summary");
-    summary.append(el("span", "code-language", language || "代码"), el("span", "harness-subtle", lines + " 行"));
+    summary.append(el("span", "code-language", language || "代码"), el("span", "harness-subtle", "· " + lines + " 行"));
     const box = el("div", "code-block");
     const copy = button("复制", async () => {
       await copyText(text);
@@ -1469,7 +1469,7 @@
         node = el("article", "harness-message harness-reply");
         if (entry.kind === "stream") paintStream(node, entry);
         else {
-          markdown(node, entry.text, entry);
+          markdown(node, entry.text, entry, entry.firstCode);
           if (entry.text.trim()) {
             const control = button("", () => entry.task ? dispatchTask(s, entry) : generateTask(s, entry), "harness-task");
             paintTaskButton(control, entry);
@@ -1650,12 +1650,14 @@
       case "assistant": {
         const blocks = event.blocks || [{type:"text", text:event.text}];
         const folds = s.stream?.folds;
+        let codes = 0;         // 流式时代码块是连着编号的，分成几段后接着编，手动展开的才对得上
         endStream(s, !blocks.some(block => block.type === "text" && block.text));
         for (const block of blocks) {
           if (block.type === "tool_use") addTool(s, block, event.at);
           else if (block.type === "text" && block.text) {
             s.read = null;
-            append(s, {kind:"reply", text:block.text, folds});
+            append(s, {kind:"reply", text:block.text, folds, firstCode:codes});
+            codes += Math.ceil((block.text.match(/^```/gm) || []).length / 2);
           }
         }
         break;
@@ -1986,10 +1988,14 @@
   }
 
   gridToggle.onclick = () => {
+    const opening = !boardOpen || focused;
     showPage("chat");
-    showBoard(!boardOpen || focused);
+    if (opening) window.orchConversations?.makeRoom(1040);
+    showBoard(opening);
   };
   $("harness-readonly").hidden = desktop;
+  gridToggle.hidden = !desktop;
+  document.querySelectorAll("#harness-readonly [data-goto]").forEach(button => { button.onclick = () => showPage(button.dataset.goto); });
   document.querySelectorAll("#fold-seg button").forEach(control => {
     control.onclick = () => { if (control.dataset.fold !== fold) setFoldMode(control.dataset.fold, true); };
   });

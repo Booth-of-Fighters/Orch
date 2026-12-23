@@ -41,9 +41,10 @@ def _shim_variables(source: str, folder: Path) -> dict[str, str]:
         return _VARIABLE.sub(lambda m: values.get(m[1].lower(), m[0]), _expand_dp0(text, folder))
 
     for line in source.splitlines():
-        if line.strip() == ")":
-            if blocks:
-                blocks.pop()
+        if line.lstrip().startswith(")"):
+            held = blocks.pop() if blocks else True
+            if re.match(r"\s*\)\s*else\s*\($", line.rstrip(), re.I):
+                blocks.append(not held)
             continue
         step = _SHIM_STEP.match(line)
         if not step:

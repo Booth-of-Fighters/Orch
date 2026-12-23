@@ -33,7 +33,7 @@ class TestHostBridge(unittest.TestCase):
         self.assertIn("window.orchDesk", src)      # 外壳 → 页面的入口保留
 
     def test_browser_readonly_copy(self):
-        self.assertIn("对话只能在桌面版里进行，这里只显示状态", ui_source())
+        self.assertIn("对话请在桌面版中进行", ui_source())
 
 
 class TestHarnessUi(unittest.TestCase):

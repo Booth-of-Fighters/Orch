@@ -3,10 +3,12 @@
 let eventsPageFilter = {text:"", agent:"", type:"", status:""};
 let eventsPageLimit = 200;
 let eventsPageUnread = "";
+let eventsPagePicked = "";          // 点的是哪一条：同一个任务有开始和结束两条，只亮一条
 let eventsPageAgentSig = null;
 const eventsPageMarkup = new WeakMap();
 const EVENTS_PAGE_EMPTY =
-  '<div class="empty empty-action"><div>还没有任务记录。在终端运行「orch plan &quot;你的需求&quot; --bg」发起第一份方案</div>' +
+  '<div class="empty empty-action"><div>还没有任务记录。到「对话」页向总指挥说你的需求，或在终端运行 orch plan &quot;你的需求&quot; --bg</div>' +
+  '<button type="button" data-goto-chat>开始对话</button>' +
   '<button type="button" data-copy-plan>复制命令</button></div>';
 const EVENTS_PAGE_FILTERED =
   '<div class="empty empty-action"><div>没有符合条件的事件</div>' +
@@ -97,12 +99,13 @@ function eventsPageSaveFilter() {
 function eventsPageSyncAgents() {
   const box = $("events-agent");
   if (!box) return;
-  const keys = (state.agents || []).map(a => a && a.key).filter(Boolean);
-  const sig = keys.join("\u0001");
+  const agents = (state.agents || []).filter(a => a && a.key);
+  const keys = agents.map(a => a.key);
+  const sig = agents.map(a => a.key + "\u0002" + (a.label || "")).join("\u0001");
   if (sig === eventsPageAgentSig) return;
   eventsPageAgentSig = sig;
   box.innerHTML = '<option value="">全部成员</option>' +
-    keys.map(k => '<option value="' + esc(k) + '">' + esc(k) + '</option>').join("");
+    agents.map(a => '<option value="' + esc(a.key) + '">' + esc(a.label || a.key) + '</option>').join("");
   const cur = eventsPageFilter.agent || "";
   box.value = keys.includes(cur) ? cur : "";
   if (box.value !== cur) {
@@ -112,10 +115,10 @@ function eventsPageSyncAgents() {
 }
 
 function eventsPageEventMarkup(e, selected) {
-  const r = e.run, on = selected === r.id;
+  const r = e.run, on = selected === e.id;
   const time = hms(e.at.toISOString());
   if (e.type === "start") {
-    return '<div class="ev start' + (on ? " sel" : "") + '" data-run="' + esc(r.id) + '" tabindex="0" role="button"' +
+    return '<div class="ev start' + (on ? " sel" : "") + '" data-run="' + esc(r.id) + '" data-event="' + esc(e.id) + '" tabindex="0" role="button"' +
       (on ? ' aria-current="true"' : '') + '>' +
       '<span class="ev-time">' + time + '</span><span class="ev-icon">▶</span>' +
       '<span class="ev-text"><span class="an" style="--c:' + esc(agentColor(e.from)) + '">' + esc(e.from) + '</span> → ' +
@@ -125,7 +128,7 @@ function eventsPageEventMarkup(e, selected) {
   const st = r.status;
   const icon = st === "done" ? "✓" : st === "stopped" ? "■" : "✗";
   const cls = st === "done" ? "ok" : st === "stopped" ? "stop" : "bad";
-  return '<div class="ev end ' + cls + (on ? " sel" : "") + '" data-run="' + esc(r.id) + '" tabindex="0" role="button"' +
+  return '<div class="ev end ' + cls + (on ? " sel" : "") + '" data-run="' + esc(r.id) + '" data-event="' + esc(e.id) + '" tabindex="0" role="button"' +
     (on ? ' aria-current="true"' : '') + '>' +
     '<span class="ev-time">' + time + '</span><span class="ev-icon">' + icon + '</span>' +
     '<span class="ev-text"><span class="an" style="--c:' + esc(agentColor(r.agent)) + '">' + esc(r.agent) + '</span> · ' +
@@ -165,16 +168,18 @@ function paintEventsList(box, markup) {
     copy.textContent = "已复制 ✓";
     setTimeout(() => { copy.textContent = "复制命令"; }, 1500);
   };
+  const chat = box.querySelector("[data-goto-chat]");
+  if (chat) chat.onclick = () => showPage("chat");
   const clear = box.querySelector("[data-clear-filter]");
   if (clear) clear.onclick = eventsPageClearFilter;
   const more = box.querySelector("[data-more]");
   if (more) more.onclick = () => { eventsPageLimit += 200; paintEvents(); };
-  box.querySelectorAll(".ev").forEach(el => { bindActivate(el, () => openRun(el.dataset.run)); });
+  box.querySelectorAll(".ev").forEach(el => { bindActivate(el, () => { eventsPagePicked = el.dataset.event; openRun(el.dataset.run); paintEvents(); }); });
   if (active) {
     const after = [...box.querySelectorAll(focusSel)];
     let match = null;
     if (active.classList && active.classList.contains("ev")) {
-      match = after.find(el => el.className === active.className && el.dataset.run === active.dataset.run);
+      match = after.find(el => el.dataset.event === active.dataset.event);
     } else if (active.hasAttribute && active.hasAttribute("data-more")) {
       match = box.querySelector("[data-more]");
     } else if (active.hasAttribute && active.hasAttribute("data-clear-filter")) {
@@ -197,7 +202,8 @@ function paintEvents() {
   const count = $("events-count");
   if (count) count.textContent = filtering ? filtered.length + " / " + all.length + " 条" : all.length + " 条";
   const shown = filtered.slice(0, eventsPageLimit);
-  const selected = typeof sel !== "undefined" ? sel : null;
+  const open = typeof sel !== "undefined" ? sel : null;
+  const selected = open && (shown.find(e => e.runId === open && e.id === eventsPagePicked) || shown.find(e => e.runId === open))?.id;
   const groups = groupEventsByDay(shown, new Date());
   let markup = groups.map(g =>
     '<section class="ev-day"><h3>' + esc(g.label) + '</h3>' +

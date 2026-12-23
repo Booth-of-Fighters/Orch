@@ -4593,16 +4593,19 @@ class _RuntimeHarness:
         return {"session_id": info["session_id"], "command": f"claude --resume {info['session_id']}"}
 
     def _app_news(self, project, agent):
-        from harness import claude_sessions
+        from harness import claude_link, claude_sessions
 
-        _, info, path = self._linked(project, agent)
+        ctx, info, path = self._linked(project, agent)
         session = self.pool.session(project, agent)
         if path is None or (session is not None and session.state() not in ("sleeping", "exited")):
             return []       # orch 自己的进程开着时，新内容就是它写的
         if path.stat().st_mtime <= info["updated"] + 2:
             return []
-        return [item for item in claude_sessions.read_messages(path, after=info["updated"] + 2)
-                if not item["text"].startswith("[Request interrupted")]
+        # orch 自己最后那条，两边记的时间会差一点：刚过边界的按内容去重，不按时间丢
+        own = {text.strip() for _, text in claude_link.recent_messages(ctx.root, agent, limit=4)}
+        return [item for item in claude_sessions.read_messages(path, after=info["updated"])
+                if not item["text"].startswith("[Request interrupted")
+                and not (item["at"] <= info["updated"] + 2 and item["text"].strip() in own)]
 
     def app_progress(self, project, agent):
         return {"count": len(self._app_news(project, agent))}

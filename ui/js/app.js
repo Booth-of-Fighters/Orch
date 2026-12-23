@@ -1048,8 +1048,8 @@ function animateRuns(previous) {
   if (!previous || document.hidden) return;
   const runs = new Map(state.runs.map(run => [run.id,run]));
   for (const el of $("lanes").querySelectorAll(".card")) {
-    const run = runs.get(el.dataset.id), before = previous.get(run.id);
-    if (before === run.status) continue;
+    const run = runs.get(el.dataset.id), before = previous.get(el.dataset.id);
+    if (!run || before === run.status) continue;
     if (run.status === "done" && kindOf(run) === "dispatch") el.classList.add("is-delivered");
     else if (run.status === "failed") el.classList.add("run-failed");
     else animateUI(el,[{opacity:.45,transform:"translateY(4px)"},{opacity:1,transform:"none"}],220,"--ease-out",150);

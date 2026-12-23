@@ -61,7 +61,7 @@ function renderLanes() {
       '</div>';
     }).join("");
     const empty = all.length ? "" : '<div class="empty">' +
-      (n.key === wf.commander ? "主控在终端里指挥 · 派出的活见其他席位" : "还没有出场记录") + '</div>';
+      (n.key === wf.commander ? "总指挥在「对话」里接单 · 派出的活见其他席位" : "还没有出场记录") + '</div>';
     return '<section class="lane glass" data-key="' + esc(n.key) + '" style="--c:' + n.color + '">' +
       '<div class="lane-head"><div class="lane-name" title="' + esc(n.label) + '">' + esc(n.label) + '</div>' +
       '<div class="lane-role" title="' + esc(n.role) + '">' + esc(n.role) + '</div>' +
@@ -262,6 +262,16 @@ function applyBoardView(animate = false) {
   $("view-hint").textContent = boardView === "tasks" ? "一行一个任务，从派出到收货" : "";
   if (boardView === "tasks") renderThreads();
   if (pageActive("overview")) moveSegment($("view-seg"), animate);
+}
+/* 内容没变就不重写 DOM：选中的文字、焦点和滚动位置都留着。返回有没有重写。 */
+const markupCache = new WeakMap();
+function paintMarkup(box, markup) {
+  if (markupCache.get(box) === markup) return false;
+  markupCache.set(box, markup);
+  const id = box.contains(document.activeElement) ? document.activeElement.dataset.id : "";
+  box.innerHTML = markup;
+  if (id) [...box.querySelectorAll("[data-id]")].find(el => el.dataset.id === id)?.focus({preventScroll:true});
+  return true;
 }
 function renderThreads() {
   const box = $("threads");

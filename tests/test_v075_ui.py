@@ -56,6 +56,19 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(node(script), [["a\nb", "python"], ["c", ""]])
 
 
+class WiringTest(unittest.TestCase):
+    def test_every_called_function_exists(self):
+        """各脚本共用全局函数，没有打包器检查：漏搬一个，点到才报错。"""
+        import builtins_js
+        source = "\n".join((UI / "js" / name).read_text(encoding="utf-8")
+                           for name in re.findall(r'/ui/js/(\w+\.js)"', (UI / "index.html").read_text(encoding="utf-8")))
+        self.assertEqual(builtins_js.undefined_calls(source), [])
+
+    def test_vanished_runs_do_not_break_the_poll(self):
+        app = (UI / "js" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("if (!run || before === run.status) continue;", app)
+
+
 class FoldTest(unittest.TestCase):
     def test_three_modes_and_the_default(self):
         self.assertIn('const FOLDS = ["text", "code", "all"];', HARNESS)

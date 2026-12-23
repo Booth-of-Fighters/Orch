@@ -219,6 +219,25 @@ class ClaudeLinkTest(RuntimeCase):
         self.assertEqual([e["type"] for e in events][-2:], ["user", "assistant"])
         self.assertTrue(events[-1]["imported"])
 
+    def test_message_right_after_the_boundary_is_not_lost(self):
+        path = self.app_session([("user", "一", 1), ("assistant", "二", 3), ("user", "刚好接着说", 4)])
+        self.journal({"type": "init", "backend": "claude", "session_id": SID}, {"type": "user", "text": "一"},
+                     {"type": "assistant", "blocks": [{"type": "text", "text": "二"}]})
+        journal = conversations.journal(self.root, "claude")
+        rows = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+        rows[-1]["at"] = 1798020002.5                              # orch 记的比 Claude 自己记的早半秒
+        journal.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        os.utime(path, (1798020040, 1798020040))
+        self.assertEqual(self.h.app_progress("p", "claude"), {"count": 1})
+
+    def test_handoff_text_always_keeps_the_last_line(self):
+        for n in range(12):
+            self.journal({"type": "user", "text": "长" * 3000})
+        text = claude_link.handoff_text(self.root, "claude", [], "orch")
+        self.assertLessEqual(len(text), claude_link.HANDOFF_CHARS)
+        self.assertTrue(text.endswith("`orch logs <id>`。"))
+        self.assertIn("长长", text)
+
     def test_handoff_stops_the_process(self):
         self.app_session([("user", "一", 1)])
         self.journal({"type": "init", "backend": "claude", "session_id": SID}, {"type": "user", "text": "一"})

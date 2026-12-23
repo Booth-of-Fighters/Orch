@@ -41,6 +41,20 @@
     if (pane === "files") void openTree();
   }
 
+  function failed(text, again) {
+    const button = node("button", "", "重试");
+    button.type = "button";
+    button.onclick = again;
+    return [node("p", "side-empty", text), button];
+  }
+  /* 四栏要的宽度不够时，先关文件预览，再临时收起侧栏（不改用户记住的开合） */
+  function makeRoom(width) {
+    const room = $("harness");
+    if (room.clientWidth >= width) return;
+    closeFile();
+    if (room.clientWidth < width && open) { open = false; applySide(false); }
+  }
+
   /* 历史对话 */
   async function loadList() {
     if (!project) return;
@@ -48,7 +62,7 @@
     let next;
     try { next = await ask("harness.conversations"); }
     catch (error) {
-      if (seq === listing && from === project && !rows) $("conversation-list").replaceChildren(node("p", "side-empty", "没能读到历史对话。切换一次页面会再试。"));
+      if (seq === listing && from === project && !rows) $("conversation-list").replaceChildren(...failed("没能读到历史对话。", loadList));
       return;
     }
     if (seq !== listing || from !== project) return;
@@ -131,7 +145,7 @@
   }
   async function newConversation() {
     const agent = harness.currentAgent();
-    if (!harness.isEmpty(agent) && !await change(agent, () => ask("harness.new_conversation", {agent}))) return;
+    if (!await change(agent, () => ask("harness.new_conversation", {agent}))) return;
     if (narrow.matches) { open = false; applySide(false); }
     harness.focusMember(agent);
   }
@@ -163,16 +177,14 @@
     try { list = await ask("harness.app_sessions", {agent}); }
     catch (error) { list = null; }
     if (seq !== sessionsSeq) return;
-    if (!list?.length) {
-      box.replaceChildren(node("p", "side-empty", list ? "这个项目在 Claude 应用里没有别的会话。" : "没能读到 Claude 应用的会话，收起再展开会重试。"));
-      return;
-    }
+    if (!list) { box.replaceChildren(...failed("没能读到 Claude 应用的会话。", loadAppSessions)); return; }
+    if (!list.length) { box.replaceChildren(node("p", "side-empty", "这个项目在 Claude 应用里没有别的会话。")); return; }
     box.replaceChildren(...list.map(row => {
       const button = node("button", "conversation");
       button.type = "button";
       button.style.setProperty("--c", agentColor(agent));
       button.title = row.title;
-      button.append(node("span", "conversation-title", row.title), node("span", "conversation-meta", "接过来继续"),
+      button.append(node("span", "conversation-title", row.title), node("span", "conversation-meta", "复制副本继续"),
         node("span", "conversation-time", shortTime(row.updated)));
       button.onclick = async () => {
         if (!await change(agent, () => ask("harness.adopt", {agent, session_id:row.id}))) return;
@@ -371,7 +383,7 @@
   applyPane(false);
 
   window.orchConversations = {
-    selected, shown, changed:refreshSoon,
+    selected, shown, makeRoom, changed:refreshSoon,
     setProject(next) {
       if (next === project) return;
       project = next;

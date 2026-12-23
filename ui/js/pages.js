@@ -71,7 +71,7 @@ function playPageTurn(from, to, dir) {
   const finish = () => { if (turn === pageTurn) { from.hidden = true; from.inert = false; } };
   if (reduced || document.hidden) {
     finish();
-    if (!document.hidden) pageMotion.push(to.animate([{opacity:0},{opacity:1}], {duration:120, easing:"linear"}));
+    if (!document.hidden) pageMotion.push(to.animate([{opacity:0},{opacity:1}], {duration:120, easing:cssValue("--ease-out")}));
     return;
   }
   const out = pagePanels(from).map(el => el.animate(
@@ -81,12 +81,12 @@ function playPageTurn(from, to, dir) {
   if (dir < 0) panels.reverse();
   const enter = panels.map((el, i) => el.animate(
     [{opacity:0, transform:"translateY(" + 36 * dir + "px) scale(.985)"}, {opacity:1, transform:"none"}],
-    {duration:300, delay:60 + Math.min(i, 4) * 28, easing:cssValue("--ease-quart"), fill:"backwards"}));
+    {duration:280, delay:20 + Math.min(i, 3) * 20, easing:cssValue("--ease-out"), fill:"backwards"}));
   const sweep = $("page-sweep").animate([
     {opacity:0, transform:"translateY(" + 60 * dir + "%)"},
     {opacity:1, offset:.3},
     {opacity:0, transform:"translateY(" + -60 * dir + "%)"}
-  ], {duration:420, easing:cssValue("--ease-quart")});
+  ], {duration:340, easing:cssValue("--ease-move")});
   pageMotion = [...out, ...enter, sweep];
   starfield.warp(dir);
   // 用计时器而不是动画的 finished：窗口被挡住时动画会停在半路，旧页就一直不收起来
