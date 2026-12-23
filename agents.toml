@@ -10,7 +10,7 @@
 [settings]
 dashboard_port = 8765
 max_review_rounds = 2      # 每个分支最多自动审查几轮
-default_dispatch_to = "codex"   # 分道里没配 default 时才用它
+default_dispatch_to = "deepseek"   # 分道里没配 default 时才用它
 default_plan_agent = "gemini"
 default_review_agent = "claude-review"
 commander = "claude"
@@ -24,13 +24,14 @@ skills_index = "D:/Agents/skills/README.md"   # 本机共享 skills 库入口；
 # 运行中额度用完，orch 会把同一张派活单自动交给下一个。没写类型的走 default 这条道。
 # 特殊写法："@commander" = 交还主控 Claude 在自己的会话里做；"gemini+deepseek" = 两人并行各做一份。
 [settings.lanes]
-# 平时全部优先 ChatGPT (Codex)。Codex 额度不够时（2026-11-30 用户定的分工）：
-complex = ["codex", "@commander"]          # 大方向决定、复杂逻辑 → 主控 Claude
-simple = ["codex", "deepseek"]             # 重复性、逻辑简单的代码 → DeepSeek
-research = ["codex", "gemini+deepseek"]    # 上网查询调研 → Gemini 和 DeepSeek 并行
-backend = ["codex", "@commander"]          # 旧写法「后端 / 前端」按复杂处理
-frontend = ["codex", "@commander"]
-default = ["codex", "@commander"]          # 派活单没写类型时按复杂处理
+# 2026-12-23 用户定的分工：ChatGPT (Codex) 没额度，先不用；活主要由 Claude 和 DeepSeek 做。
+# Codex 恢复后想改回去：把 "codex" 加回各行最前面，default_dispatch_to 也改回 "codex"。
+complex = ["@commander"]              # 大方向决定、复杂逻辑 → 主控 Claude
+simple = ["deepseek"]                 # 重复性、逻辑简单的代码 → DeepSeek
+research = ["gemini+deepseek"]        # 上网查询调研 → Gemini 和 DeepSeek 并行
+backend = ["@commander"]              # 旧写法「后端 / 前端」按复杂处理
+frontend = ["@commander"]
+default = ["@commander"]              # 派活单没写类型时按复杂处理
 
 [agents.claude]
 label = "Claude"
@@ -44,7 +45,7 @@ role = "副指挥：设计灵感 · 文案润色 · 并列方案 · 验收"
 color = "#9B7BFF"
 # Gemini CLI 已不支持用 Google 账号登录，改用 Antigravity CLI (agy) 的 headless 模式。
 # agy 从参数读任务，所以用 {prompt_file}：orch 会换成任务文件路径，让它自己去读。
-cmd = ["agy", "-p", "Read the file {prompt_file} and carry out the task described in it."]
+cmd = ["agy", "--model", "gemini-4-neon-high", "-p", "Read the file {prompt_file} and carry out the task described in it."]
 
 [agents.deepseek]
 label = "DeepSeek"
