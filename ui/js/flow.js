@@ -175,7 +175,6 @@ function edgeKey(e) {
   if (e.need) return "need@need";
   if (e.baseline) return "staff@" + e.to + "@" + (e.flow ? "on" : "idle");
   if (e.stats) return "stats@" + e.to + "@" + (e.label || "");
-  if (e.baseline) return "base@" + e.to;
   return (e.id || "edge") + "@" + (e.run_id || "");
 }
 // 「做什么 · 多久」
@@ -448,7 +447,7 @@ function paintNodeStatus() {
     role.classList.toggle("n-live", !!e);
     g.classList.toggle("has-run", !!(e && e.run_id));
     g.dataset.run = e && e.run_id ? e.run_id : "";
-    const interactive = (splitStage.dataset.panes === "none" && key !== "user") || !!g.dataset.run;
+    const interactive = key !== "user";
     if (interactive) {
       g.setAttribute("tabindex", "0");
       g.setAttribute("role", "button");
@@ -462,28 +461,16 @@ function paintNodeStatus() {
 }
 function activateFlowNode(node) {
   const key = node.dataset.key;
-  if (splitStage.dataset.panes !== "none" || key === "user") {
-    if (node.dataset.run) openRun(node.dataset.run);
-    return;
-  }
+  if (key === "user") return;
+  if (node.dataset.run) return openRun(node.dataset.run);
   const active = state.runs.find(run => run.agent === key && run.status === "running") ||
     state.runs.find(run => run.agent === key && run.status === "queued");
   if (active) openRun(active.id);
   else window.orchHarness.focusMember(key);
 }
 function fitFlowViewport() {
-  let x = 0, y = flowView.top, width = 1200, height = flowView.bottom - y;
-  if (splitStage.dataset.panes === "none" && flowNodeBoxes.length && flowEl.clientWidth && flowEl.clientHeight) {
-    width = Math.max(...flowNodeBoxes.map(box => box.x + box.w)) + FLOW_PAD;
-    const ratio = flowEl.clientWidth / flowEl.clientHeight;
-    const viewWidth = Math.max(width, height * ratio);
-    const viewHeight = Math.max(height, width / ratio);
-    x -= (viewWidth - width) / 2;
-    y -= (viewHeight - height) / 2;
-    width = viewWidth;
-    height = viewHeight;
-  }
-  flowEl.setAttribute("viewBox", [x, y, width, height].join(" "));
+  const y = flowView.top;
+  flowEl.setAttribute("viewBox", [0, y, 1200, flowView.bottom - y].join(" "));
 }
 function bindFlowViewport() {
   new ResizeObserver(() => {
@@ -741,8 +728,7 @@ function renderFlow() {
   if (!state.workflow) return;
   const wf = state.workflow;
   paintFlowSteps(wf);
-  $("flow-idle").hidden = splitStage.dataset.panes !== "none" ||
-    state.runs.length > 0 || (wf.nodes || []).some(node => node.busy);
+  $("flow-idle").hidden = state.runs.length > 0 || (wf.nodes || []).some(node => node.busy);
   let edges = [{id:"need", from:"user", to:wf.commander, label:"需求", need:true}];
   for (const n of wf.nodes || []) {
     if (n.key === "user" || n.key === wf.commander) continue;

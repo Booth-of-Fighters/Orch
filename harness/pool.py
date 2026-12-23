@@ -87,6 +87,16 @@ class SessionPool:
                 self._activity[key] = time.time()
             return sent
 
+    def discard(self, project_id, agent):
+        """换对话时丢掉旧会话对象；下次用到再按新的记录文件建。进程要先停。"""
+        with self._lock:
+            key = (project_id, agent)
+            session = self._sessions.get(key)
+            if session is not None and session.state() not in _INACTIVE:
+                return False
+            self._sessions.pop(key, None)
+            return True
+
     def set_permission(self, project_id, agent, permission) -> bool:
         if permission not in ("ask", "full"):
             raise ValueError(f"无效的 Harness 权限：{permission}")

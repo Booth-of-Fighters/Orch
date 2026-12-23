@@ -24,10 +24,37 @@ _SET_ENV = re.compile(r'^\s*set\s+"([A-Za-z_][A-Za-z0-9_]*)=([^"%]*)"\s*$', re.I
 _SHIM_VARS = {"dp0", "_prog", "pathext", "npm_prefix_js", "npm_cli_js", "node_exe", "npm_prefix_npm_cli_js"}
 _EXE_LINE = re.compile(r'"((?:%dp0%|%~dp0)[^"]*?\.exe)"((?:\s+(?:"[^"]*"|[^\s"%&|]+))*)\s+%\*', re.I)
 _TOKEN = re.compile(r'"([^"]*)"|(\S+)')
+_SHIM_STEP = re.compile(r'^\s*(?:if\s+(not\s+)?exist\s+"([^"]+)"\s*)?(?:(\()|set\s+"([A-Za-z_]\w*)=([^"]*)")\s*$', re.I)
+_VARIABLE = re.compile(r"%([A-Za-z_]\w*)%")
 
 
 def _expand_dp0(text: str, folder: Path) -> str:
     return _DP0.sub(lambda _m: str(folder) + os.sep, text)
+
+
+def _shim_variables(source: str, folder: Path) -> dict[str, str]:
+    """按顺序执行垫片里的 set 和 if [not] exist，得到变量的最终值（dsh 的入口路径就是这样选出来的）。"""
+    values: dict[str, str] = {}
+    blocks: list[bool] = []
+
+    def expand(text):
+        return _VARIABLE.sub(lambda m: values.get(m[1].lower(), m[0]), _expand_dp0(text, folder))
+
+    for line in source.splitlines():
+        if line.strip() == ")":
+            if blocks:
+                blocks.pop()
+            continue
+        step = _SHIM_STEP.match(line)
+        if not step:
+            continue
+        negated, tested, opens, name, value = step.groups()
+        holds = all(blocks) and (not tested or os.path.exists(os.path.normpath(expand(tested))) != bool(negated))
+        if opens:
+            blocks.append(holds)
+        elif holds:
+            values[name.lower()] = expand(value)
+    return values
 
 
 def _direct_exe_launch(source: str, path: Path) -> tuple[list[str], dict[str, str]] | None:
@@ -41,8 +68,12 @@ def _direct_exe_launch(source: str, path: Path) -> tuple[list[str], dict[str, st
     exe = Path(os.path.normpath(_expand_dp0(match[1], path.parent)))
     if not exe.is_file():
         raise UnresolvedShim(path)
-    extra = [_expand_dp0(t[1] if t[1] is not None else t[2], path.parent)
+    values = _shim_variables(source, path.parent)
+    extra = [_VARIABLE.sub(lambda m: values.get(m[1].lower(), m[0]),
+                           _expand_dp0(t[1] if t[1] is not None else t[2], path.parent))
              for t in _TOKEN.finditer(match[2] or "")]
+    if any(_VARIABLE.search(arg) for arg in extra):
+        raise UnresolvedShim(path)
     env = {}
     for line in source.splitlines():
         hit = _SET_ENV.match(line)

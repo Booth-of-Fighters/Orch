@@ -18,3 +18,4 @@ presentations/
 ppt-template/
 assets/brand/raw/
 build/*.bmp
+.claude/settings.local.json

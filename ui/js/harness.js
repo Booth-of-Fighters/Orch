@@ -16,6 +16,9 @@
     awaiting_approval:"等你确认", exited:"会话已结束"
   };
   const cliNames = {claude:"Claude", codex:"ChatGPT (Codex)", agy:"Gemini (agy)", dsh:"DeepSeek (dsh)"};
+  const FOLDS = ["text", "code", "all"];
+  const WINDOW = 200;             // 长对话先画最近这么多条，往上翻再补
+  let fold = FOLDS.includes(lsGet("orch.fold")) ? lsGet("orch.fold") : "code";
   const modelSources = {cli:"CLI 实报", config:"项目配置", builtin:"内置", recent:"最近"};
   const readTool = /^(?:read(?:_?file)?|grep|glob|list(?:_?(?:files|directory|dir))?)$/i;
   const shellTool = /^(?:bash|shell|exec_command|run_shell_command|local_shell)$/i;
@@ -189,7 +192,7 @@
     const tools = el("div", "harness-head-tools");
     head.append(heading, indicator, tools);
     panel.append(head);
-    const view = {s, compact, panel, head, name:heading, state:stateText, nodes:new Map()};
+    const view = {s, compact, panel, head, name:heading, state:stateText, nodes:new Map(), size:WINDOW};
     if (desktop) {
       view.protocol = el("span", "harness-protocol", "回合模式");
       view.protocol.dataset.hint = turnHint;
@@ -266,9 +269,7 @@
     s.views.set(compact ? "board" : "main", view);
     if (desktop) {
       paintAttachments(s);
-      const fragment = document.createDocumentFragment();
-      for (const entry of s.entries) fragment.append(makeEntry(view, entry));
-      view.log.append(fragment);
+      fillLog(view);
     }
     paint(view);
     return view;
@@ -530,6 +531,7 @@
   function select(agent, focus = false) {
     selection = agent;
     renderLayout();
+    window.orchConversations?.selected();
     const view = getView(selection || commanderId);
     if (!focus) return;
     root.scrollIntoView({block:"nearest"});
@@ -539,14 +541,12 @@
   function zoom(view) {
     focused = true;
     boardSelection = view.s.agent;
-    setGridRoom(false);
     select(view.s.agent, true);
   }
 
   function closeZoom() {
     if (!focused) return;
     focused = false;
-    setGridRoom(true);
     renderLayout();
     const view = getView(boardSelection, true);
     if (boardOpen && view.panel.offsetHeight) view.zoom.focus({preventScroll:true});
@@ -558,7 +558,6 @@
     if (hiddenView.contains(document.activeElement)) gridToggle.focus({preventScroll:true});
     boardOpen = open;
     focused = false;
-    setGridRoom(open);
     renderLayout();
     if (open) requestAnimationFrame(() => {
       if (boardOpen && !focused) for (const {agent} of members) showLatest(getView(agent, true));
@@ -569,7 +568,7 @@
     const character = Object.values(CHARACTERS).find(bay => bay.agents.includes(agent));
     const hasDialog = key => roster?.has(key) ?? members.some(item => item.agent === key);
     const target = character && !hasDialog(agent) ? character.agents.find(hasDialog) || agent : agent;
-    openChatPane();
+    showPage("chat");
     showBoard(false);
     select(target, true);
     if (desktop && !roster) {
@@ -1041,9 +1040,35 @@
     return value == null ? "" : JSON.stringify(value, null, 2);
   }
 
-  function markdown(node, text) {
-    if (typeof chatMarkdown === "function") node.append(chatMarkdown(text));
-    else node.append(el("p", "", text));
+  function markdown(node, text, owner, first = 0) {
+    let index = first;
+    node.append(chatMarkdown(text, (body, language) => codeBlock(owner, "code-" + index++, body, language)));
+    return index;
+  }
+
+  // 流式回复逐段定稿：写完的段落不再重画（选中的文字不会丢），只重画最后还在长的一段。
+  function settled(text, from) {
+    let fence = false, safe = from, at = from;
+    for (const line of text.slice(from).split("\n")) {
+      const end = at + line.length + 1;
+      if (end > text.length) break;
+      if (line.startsWith("```")) { fence = !fence; if (!fence) safe = end; }
+      else if (!fence && !line.trim()) safe = end;
+      at = end;
+    }
+    return safe;
+  }
+  function paintStream(node, entry) {
+    const flow = node.flow ||= {done:0, codes:0, tail:node.appendChild(el("div", "harness-tail"))};
+    const next = settled(entry.text, flow.done);
+    if (next > flow.done) {
+      const part = document.createDocumentFragment();
+      flow.codes = markdown(part, entry.text.slice(flow.done, next), entry, flow.codes);
+      flow.tail.before(part);
+      flow.done = next;
+    }
+    flow.tail.replaceChildren();
+    markdown(flow.tail, entry.text.slice(flow.done), entry, flow.codes);
   }
 
   function code(text) {
@@ -1091,20 +1116,148 @@
     } else node.append(code(text));
   }
 
-  function toolRow(tool) {
-    const node = el("div", "harness-tool");
-    const {name, input} = tool;
-    node.append(el("strong", "", name));
-    if (!tool.result) node.append(el("span", "harness-subtle", " · 进行中"));
-    else if (tool.result.is_error) node.append(el("span", "harness-error", " · 出错"));
-    toolContent(node, name, input, tool);
-    if (editTool.test(name) && tool.result?.diff) node.append(diff(blockText(tool.result.diff)));
-    output(node, tool.result);
-    return node;
+  /* ── 折叠：只看文字 / 折叠代码 / 全部展开 ── */
+  // 折叠块：默认开合由当前模式决定；手动点过的记在 owner.folds 里，流式刷新和重画都照它来。
+  function foldable(owner, key, standard, summary, fill, className) {
+    const details = el("details", className);
+    details.foldState = {owner, key, standard};
+    details.append(summary);
+    let filled = false;
+    const populate = () => {
+      if (filled) return;
+      filled = true;
+      fill(details);
+    };
+    summary.addEventListener("click", () => {
+      (owner.folds ||= new Map()).set(key, !details.open);
+      if (!details.open) populate();
+    });
+    details.populate = populate;
+    setFold(details);
+    return details;
+  }
+  function setFold(details) {
+    const {owner, key, standard} = details.foldState;
+    const next = owner.folds?.has(key) ? owner.folds.get(key) : standard();
+    if (next) details.populate();
+    details.open = next;
+  }
+
+  function codeBlock(owner, key, text, language) {
+    const lines = text.split("\n").length;
+    const summary = el("summary");
+    summary.append(el("span", "code-language", language || "代码"), el("span", "harness-subtle", lines + " 行"));
+    const box = el("div", "code-block");
+    const copy = button("复制", async () => {
+      await copyText(text);
+      copy.textContent = "已复制";
+      setTimeout(() => { copy.textContent = "复制"; }, 1500);
+    }, "code-copy");
+    copy.setAttribute("aria-label", "复制这段" + (language || "代码"));
+    box.append(foldable(owner, key, () => fold === "all" || fold === "code" && lines <= 8, summary, details => {
+      const pre = el("pre", "chat-code");
+      pre.append(el("code", "", text));
+      details.append(pre);
+    }), copy);
+    return box;
+  }
+
+  function toolTarget({name, input, blocked_path}) {
+    const path = input.file_path || input.path || blocked_path;
+    const command = input.command || input.cmd || input.argv;
+    const text = shellTool.test(name) && command ? (Array.isArray(command) ? command.join(" ") : command)
+      : path || input.pattern || input.query || input.description || input.url || "";
+    return String(text).trim().split("\n")[0];
+  }
+
+  function toolRow(tool, key = "tool", owner = tool) {
+    const {name, input, result} = tool;
+    const summary = el("summary");
+    summary.append(el("strong", "", name), el("span", "tool-target", toolTarget(tool)));
+    if (!result) summary.append(el("span", "harness-subtle", "进行中"));
+    else if (result.is_error) summary.append(el("span", "harness-error", "出错"));
+    return foldable(owner, key, () => fold === "all", summary, node => {
+      toolContent(node, name, input, tool);
+      if (editTool.test(name) && result?.diff) node.append(diff(blockText(result.diff)));
+      output(node, result);
+    }, "harness-tool");
+  }
+
+  const isStep = entry => entry.kind === "tool" || entry.kind === "read" || entry.auto;
+  // 挨着的步骤收在一组里。组头只在「只看文字」时出现，点开能看到每一步。
+  function place(view, entry, node) {
+    if (!isStep(entry)) return view.log.append(node);
+    let group = view.log.lastElementChild;
+    if (!group?.classList.contains("harness-steps")) {
+      group = el("div", "harness-steps");
+      group.entries = [];
+      const box = group;
+      const head = button("", () => {
+        const open = box.toggleAttribute("data-open");
+        head.setAttribute("aria-expanded", String(open));
+      }, "steps-head");
+      head.setAttribute("aria-expanded", "false");
+      group.append(head, el("div", "steps-body"));
+      view.log.append(group);
+    }
+    group.entries.push(entry);
+    group.lastChild.append(node);
+    paintSteps(group);
+  }
+  function paintSteps(group) {
+    const tools = group.entries.flatMap(entry => entry.kind === "read" ? entry.tools : entry.kind === "tool" ? [entry] : []);
+    const failed = tools.filter(tool => tool.result?.is_error).length;
+    const running = tools.some(tool => !tool.result);
+    group.firstChild.textContent = (tools.length || group.entries.length) + " 个步骤" + (failed ? " · " + failed + " 个出错" : "") + (running ? " · 进行中" : "");
+    group.toggleAttribute("data-failed", failed > 0);
+  }
+
+  function fillLog(view) {
+    const {s, log} = view;
+    view.nodes.clear();
+    log.replaceChildren(view.empty, view.unavailable);
+    const hidden = Math.max(0, s.entries.length - view.size);
+    if (hidden) {
+      log.append(button("显示更早的 " + Math.min(hidden, WINDOW) + " 条（还有 " + hidden + " 条）", () => {
+        const fromEnd = log.scrollHeight - log.scrollTop;
+        view.size += WINDOW;
+        fillLog(view);
+        log.scrollTop = log.scrollHeight - fromEnd;
+        log.focus({preventScroll:true});
+      }, "harness-earlier"));
+    }
+    for (const entry of s.entries.slice(hidden)) place(view, entry, makeEntry(view, entry));
+  }
+
+  function setFoldMode(next, play) {
+    fold = next;
+    root.dataset.fold = fold;
+    document.querySelectorAll("#fold-seg button").forEach(control => {
+      control.classList.toggle("on", control.dataset.fold === fold);
+      control.setAttribute("aria-pressed", String(control.dataset.fold === fold));
+    });
+    moveSegment($("fold-seg"), play);
+    if (!play) return;
+    lsSet("orch.fold", fold);
+    // 换模式就是重新说一遍想看多少：之前手动开合的不再算数
+    for (const s of sessions.values()) {
+      for (const entry of s.entries) {
+        entry.folds = null;
+        entry.tools?.forEach(tool => { tool.folds = null; });
+      }
+      for (const view of s.views.values()) {
+        const follow = nearBottom(view.log);
+        view.log.querySelectorAll("details").forEach(details => { if (details.foldState) setFold(details); });
+        view.log.querySelectorAll(".harness-steps[data-open]").forEach(group => {
+          group.removeAttribute("data-open");
+          group.firstChild.setAttribute("aria-expanded", "false");
+        });
+        if (follow) view.log.scrollTop = view.log.scrollHeight;
+      }
+    }
   }
 
   function readGroup(entry) {
-    const details = el("details", "harness-read-group");
     const paths = new Set();
     let count = 0;
     for (const tool of entry.tools) {
@@ -1117,9 +1270,9 @@
     const files = paths.size + count;
     const label = files ? "查阅了 " + files + " 个文件" : "查阅文件";
     const time = entry.start && entry.end ? " · " + Math.max(0, entry.end - entry.start).toFixed(1) + "s" : "";
-    details.append(el("summary", "", label + time));
-    for (const tool of entry.tools) details.append(toolRow(tool));
-    return details;
+    return foldable(entry, "read", () => fold === "all", el("summary", "", label + time), details => {
+      for (const tool of entry.tools) details.append(toolRow(tool));
+    }, "harness-read-group");
   }
 
   function questionField(question, name) {
@@ -1314,9 +1467,9 @@
       case "reply":
       case "stream": {
         node = el("article", "harness-message harness-reply");
-        if (entry.kind === "stream") node.append(el("p", "", entry.text));
+        if (entry.kind === "stream") paintStream(node, entry);
         else {
-          markdown(node, entry.text);
+          markdown(node, entry.text, entry);
           if (entry.text.trim()) {
             const control = button("", () => entry.task ? dispatchTask(s, entry) : generateTask(s, entry), "harness-task");
             paintTaskButton(control, entry);
@@ -1381,9 +1534,10 @@
     const last = s.entries[s.entries.length - 1];
     if (entry.error && last?.error && last.text === entry.text) return last;
     s.entries.push(entry);
+    if (s.bulk) return entry;     // 正在补历史：最后一次画齐
     for (const view of s.views.values()) {
       const follow = nearBottom(view.log);
-      view.log.append(makeEntry(view, entry));
+      place(view, entry, makeEntry(view, entry));
       if (follow) view.log.scrollTop = view.log.scrollHeight;
     }
     return entry;
@@ -1394,19 +1548,28 @@
       const before = view.nodes.get(entry);
       if (!before) continue;
       const follow = nearBottom(view.log);
-      if (entry.kind === "stream") before.firstChild.textContent = entry.text;
+      if (entry.kind === "stream") paintStream(before, entry);
       else {
         const wasFocused = before.contains(document.activeElement);
-        const opened = [before, ...before.querySelectorAll("details")].map(node => node.open);
         const after = makeEntry(view, entry);
-        [after, ...after.querySelectorAll("details")].forEach((node, i) => {
-          if (opened[i]) node.open = true;
-        });
         before.replaceWith(after);
+        const group = after.closest(".harness-steps");
+        if (group) paintSteps(group);
+        if (wasFocused && after.matches("details")) after.firstChild.focus({preventScroll:true});
         if (wasFocused && after.tabIndex === -1 && entry.verdict) after.focus({preventScroll:true});
       }
       if (follow) view.log.scrollTop = view.log.scrollHeight;
     }
+  }
+
+  // 一帧里来多少段增量都只画一次
+  function queueStream(s) {
+    if (s.painting) return;
+    s.painting = true;
+    requestAnimationFrame(() => {
+      s.painting = false;
+      if (s.stream && current(s)) updateEntry(s, s.stream);
+    });
   }
 
   function endStream(s, keep) {
@@ -1481,17 +1644,18 @@
         s.read = null;
         if (!s.stream) s.stream = append(s, {kind:"stream", text:""});
         s.stream.text += event.text || "";
-        updateEntry(s, s.stream);
+        if (!s.bulk) queueStream(s);
         activity(s, "responding");
         break;
       case "assistant": {
         const blocks = event.blocks || [{type:"text", text:event.text}];
+        const folds = s.stream?.folds;
         endStream(s, !blocks.some(block => block.type === "text" && block.text));
         for (const block of blocks) {
           if (block.type === "tool_use") addTool(s, block, event.at);
           else if (block.type === "text" && block.text) {
             s.read = null;
-            append(s, {kind:"reply", text:block.text});
+            append(s, {kind:"reply", text:block.text, folds});
           }
         }
         break;
@@ -1523,7 +1687,7 @@
         break;
       }
       case "approval_auto":
-        append(s, {kind:"note", text:(event.reason === "full" ? "完全权限：" : "已按「允许这次对话」放行：")
+        append(s, {kind:"note", auto:true, text:(event.reason === "full" ? "完全权限：" : "已按「允许这次对话」放行：")
           + (event.summary || event.tool || "")});
         break;
       case "queued":
@@ -1533,6 +1697,10 @@
       case "result":
         endStream(s, true);
         s.read = null;
+        for (const {entry, tool} of s.tools.values()) {      // 被打断的步骤等不到结果，别一直显示「进行中」
+          tool.result = {};
+          updateEntry(s, entry);
+        }
         s.tools.clear();
         activity(s, "ready");
         s.modelFailure = event.is_error ? {} : null;
@@ -1541,6 +1709,7 @@
         else if (!event.is_error) {
           forgetModelRecovery(s);
           if (live) {
+            window.orchConversations?.changed();
             s.doneUntil = Date.now() + 900;
             setTimeout(updateBays, 920);
           }
@@ -1578,6 +1747,7 @@
       views.find(view => !view.compact) || views[0];
     if (!view) return;
     const node = view.nodes.get(entry);
+    if (!node) return;
     revealCard(view.log, node);
     node.focus({preventScroll:true});
   }
@@ -1597,6 +1767,11 @@
     return "";
   }
 
+  function waiting() {
+    for (const s of sessions.values()) if (s.pending.size) return {agent:s.agent, label:member(s.agent).label};
+    return null;
+  }
+
   let baySignals = "";
   function updateBays() {
     if (!desktop || typeof tickCharacters !== "function") return;
@@ -1604,6 +1779,7 @@
     if (next === baySignals) return;
     baySignals = next;
     tickCharacters();
+    renderBroadcast();
   }
 
   function afterEvents(s) {
@@ -1634,9 +1810,21 @@
     s.pending.clear();
     s.tools.clear();
     for (const view of s.views.values()) {
-      view.nodes.clear();
-      view.log.replaceChildren(view.empty, view.unavailable);
+      view.size = WINDOW;
+      fillLog(view);
     }
+  }
+
+  // 换了一段对话：服务端的事件从 1 重新编号，这边也从头读。
+  async function reload(agent) {
+    const s = session(agent);
+    await s.loading?.catch(() => {});
+    if (!current(s)) return;
+    s.inbox.length = 0;
+    clearHistory(s);
+    activity(s, "sleeping");
+    await catchUp(s);
+    paintSession(s);
   }
 
   async function catchUp(s, snapshot) {
@@ -1651,7 +1839,12 @@
         const snapshotFresh = snapshot && !s.inbox.length &&
           s.statusVersion === statusVersion && s.modelVersion === modelVersion;
         if (history.reset || history.seq < since) clearHistory(s);
-        for (const event of history.events || []) accept(s, event, false);
+        s.bulk = true;
+        try { for (const event of history.events || []) accept(s, event, false); }
+        finally {
+          s.bulk = false;
+          for (const view of s.views.values()) if (history.events?.length) fillLog(view);
+        }
         if (Number.isInteger(history.seq)) s.seq = Math.max(s.seq, history.seq);
         if (snapshotFresh && Object.hasOwn(labels, snapshot.state)) {
           activity(s, snapshot.state);
@@ -1697,6 +1890,7 @@
           const version = versions.get(s) || {permission:0, model:0, status:0};
           const freshStatus = s.statusVersion === version.status;
           s.protocol = row.protocol;
+          s.cli = row.cli;
           if (!s.changingPermission && s.permissionVersion === version.permission) {
             s.permission = row.permission === "full" ? "full" : "ask";
           }
@@ -1709,6 +1903,7 @@
           histories.push([s, freshStatus ? row : null]);
         }
         for (const s of sessions.values()) paintSession(s);
+        window.orchConversations?.selected();
         const results = await Promise.allSettled(histories.map(([s, snapshot]) => catchUp(s, snapshot)));
         if (project !== projectId || refreshPromise !== pending) return;
         const failed = results.find(result => result.status === "rejected");
@@ -1747,6 +1942,7 @@
       focused = false;
       $("harness-feedback").hidden = true;
       updateBays();
+      window.orchConversations?.setProject(project);
     }
     if (changed || commanderId !== nextCommander || rosterChanged) {
       commanderId = nextCommander;
@@ -1782,16 +1978,22 @@
         }
       });
     } else {
+      const before = s.state;
       accept(s, event, true);
-      afterEvents(s);
+      // 一段段的增量只改正文；状态没变就不用重画整个对话栏
+      if (event.type !== "delta" || s.state !== before) afterEvents(s);
     }
   }
 
   gridToggle.onclick = () => {
-    openChatPane();
+    showPage("chat");
     showBoard(!boardOpen || focused);
   };
   $("harness-readonly").hidden = desktop;
+  document.querySelectorAll("#fold-seg button").forEach(control => {
+    control.onclick = () => { if (control.dataset.fold !== fold) setFoldMode(control.dataset.fold, true); };
+  });
+  setFoldMode(fold, false);
   renderLayout();
   if (desktop) {
     host.onEvent(receive);
@@ -1806,7 +2008,28 @@
 
   window.orchHarness = {
     desktop, sync, signal, showBoard, focusMember,
-    cliNames, modelNameError, saveDefaultModel,
+    cliNames, modelNameError, saveDefaultModel, waiting, call, reload, member,
+    currentAgent:() => selection || commanderId,
+    cli:agent => sessions.get(agent)?.cli || "",
+    isEmpty:agent => !session(agent).entries.length,
+    // 切到对话页：在别的页时没有高度，滚动位置现在才能定
+    shown() {
+      for (const s of sessions.values()) for (const view of s.views.values()) {
+        if (!view.seen || nearBottom(view.log)) showLatest(view);
+        view.seen = true;
+      }
+      window.orchConversations?.shown();
+    },
+    cite(path) {
+      const s = session(boardOpen && !focused ? boardSelection || commanderId : selection || commanderId);
+      if (!path || !writable(s)) return;
+      s.draft = (s.draft.trimEnd() + " `" + path + "` ").trimStart();
+      for (const view of s.views.values()) view.input.value = s.draft;
+      paintSession(s);
+      const view = [...s.views.values()].find(view => view.input.offsetWidth);
+      view?.input.focus({preventScroll:true});
+      view?.input.setSelectionRange(s.draft.length, s.draft.length);
+    },
     focusCommander() { focusMember(""); }
   };
 })();

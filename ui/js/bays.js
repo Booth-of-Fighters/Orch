@@ -126,9 +126,7 @@ function tickCharacters() {
     bay.badge.title = bay.name + "，" + bay.status.textContent;
     bay.badge.setAttribute("aria-label", bay.badge.title);
   }
-  const decision = $("proj-decision");
-  if (decision) decision.hidden = !["claude","gemini","chatgpt","deepseek"].some(agent =>
-    window.orchHarness?.signal([agent]) === "awaiting_approval");
+  if (window.orchHarness?.desktop) setPageBadge("chat", window.orchHarness.waiting() ? "wait" : "");
   starfield.updateClusters();
 }
 

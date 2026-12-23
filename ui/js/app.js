@@ -21,7 +21,7 @@ const RETURN_IDS = new Set(["proposal","receipt","approved","rework","accepted",
 
 let state = {project:"", agents:[], runs:[], workflow:null, characters:{}, roles:null};
 let sel = null, tab = "log", logOff = 0, logText = "", logBusy = false;
-let hoverKey = null, collapsed = true, statsMode = false, connected = true;
+let hoverKey = null, collapsed = false, statsMode = false, connected = true;
 let stopUntil = 0, stopBusy = false, copyTimer = 0;
 let flowSig = "", nodeRefs = new Map(), dotRefs = [], buoyRefs = [];
 let rafId = 0, reduced = false, logSeq = 0;
@@ -300,7 +300,13 @@ function setSync(ok) {
   el.title = "每 1.5 秒同步";
   el.lastElementChild.textContent = ok ? "同步" : "失联";
 }
-function showBroadcast(text, color, runId, fullText) {
+function showBroadcast(text, color, target, fullText) {
+  const bar = $("broadcast");
+  if (bar.hidden !== !text) {
+    bar.hidden = !text;
+    if (text && !document.hidden) animateUI(bar, [{opacity:0,transform:"scale(.94)"},{opacity:1,transform:"none"}], 200, "--ease-out");
+  }
+  if (!text) return;
   const bc = $("bc-text");
   if (bc.textContent !== text) {
     bc.parentElement.querySelector(".bc-old")?.remove();
@@ -320,26 +326,30 @@ function showBroadcast(text, color, runId, fullText) {
   const dot = $("bc-dot");
   dot.style.background = color;
   dot.style.color = color;
-  const bar = $("broadcast");
-  bar.classList.toggle("clickable", !!runId);
-  bar.onclick = runId ? event => { if (!event.target.closest("button")) openRun(runId); } : null;
+  bar.classList.toggle("clickable", !!target);
+  bar.tabIndex = target ? 0 : -1;
+  bar.onclick = !target ? null : typeof target === "function" ? target : () => openRun(target);
 }
 function renderBroadcast() {
   if (Date.now() < portNoticeUntil) {
     return showBroadcast("端口 8765 已被占用，指挥台已改用 " + (runtime ? runtime.port : ""), "var(--warn)", null);
   }
+  const waiting = window.orchHarness?.waiting?.();
+  if (waiting) {
+    return showBroadcast(waiting.label + " 等你确认", "var(--warn)", () => window.orchHarness.focusMember(waiting.agent));
+  }
   const wf = state.workflow;
-  if (!wf) return showBroadcast("星穹指挥台待命中 — 等待下一条指令", "var(--faint)", null);
+  if (!wf) return showBroadcast("");
   const run = wf.stage_run ? runById(wf.stage_run) : null;
   const roles = wf.roles || {};
-  let text = "星穹指挥台待命中 — 等待下一条指令", color = "var(--faint)", click = null, full = null;
+  let text = "", color = "var(--faint)", click = null, full = null;
   switch (wf.stage) {
     case "planning":
       text = "副指挥正在构思并列方案，完成后呈交你裁定";
       color = agentColor(roles.plan);
       break;
     case "waiting_decision":
-      text = "两份方案已就位 — 等你拍板";
+      text = "两份方案已就位，等你拍板";
       color = "var(--warn)";
       break;
     case "dispatching":
@@ -370,7 +380,7 @@ function renderBroadcast() {
       break;
     }
     case "error":
-      text = run ? run.agent + " 的任务失败了 — 点这里查看日志" : "最近一条任务失败了 — 点这里查看日志";
+      text = run ? run.agent + " 的任务失败了，点这里看日志" : "最近一条任务失败了，点这里看日志";
       color = "var(--bad)";
       click = wf.stage_run;
       break;
@@ -403,167 +413,14 @@ function updateTabTitle() {
   document.title = (n > 0 ? "▶ (" + n + ") " : "") + name + "orch · 指挥台";
 }
 
-/* ── 对话栏 / 任务栏 ────────────────────────── */
-const splitStage = $("split-stage");
-const splitResizer = $("split-resizer");
-const paneToggles = {chat:$("pane-chat-toggle"), tasks:$("pane-tasks-toggle")};
-const splitGripWidth = 12;
-const defaultSplitRatio = .46;
-let panes = {chat:true, tasks:true};
-let paneProject = "", frontPane = "chat", tasksYielded = false;
-let splitRatio = clamp(Number(lsGet("orch.splitRatio")) || defaultSplitRatio, .28, .72);
-
-function splitLimits() {
-  const width = splitStage.clientWidth - splitGripWidth;
-  return {width, min:Math.max(.28, 300 / Math.max(600, width))};
-}
-function updateSplitRatio() {
-  const {min} = splitLimits();
-  splitStage.style.setProperty("--split-ratio", splitRatio);
-  splitResizer.setAttribute("aria-valuemin", Math.round(min * 100));
-  splitResizer.setAttribute("aria-valuemax", Math.round((1 - min) * 100));
-  splitResizer.setAttribute("aria-valuenow", Math.round(clamp(splitRatio, min, 1 - min) * 100));
-}
-function saveSplitRatio(ratio) {
-  const {min} = splitLimits();
-  splitRatio = clamp(ratio, min, 1 - min);
-  lsSet("orch.splitRatio", String(splitRatio));
-  updateSplitRatio();
-}
-function applyPaneLayout() {
-  const narrow = splitStage.clientWidth < 860;
-  const tasksOpen = panes.tasks && !tasksYielded;
-  const both = panes.chat && tasksOpen;
-  const mode = both ? "both" : panes.chat ? "chat" : tasksOpen ? "tasks" : "none";
-  const heroChanged = (mode === "none") !== (splitStage.dataset.panes === "none");
-  splitStage.dataset.panes = mode;
-  splitStage.dataset.foreground = frontPane;
-  splitStage.toggleAttribute("data-narrow", narrow);
-  const active = {
-    chat:panes.chat && (!narrow || !both || frontPane === "chat"),
-    tasks:tasksOpen && (!narrow || !both || frontPane === "tasks")
-  };
-  for (const name of ["chat", "tasks"]) {
-    const button = paneToggles[name];
-    const pane = $(button.getAttribute("aria-controls"));
-    button.setAttribute("aria-pressed", String(active[name]));
-    if (!active[name] && pane.contains(document.activeElement)) button.focus({preventScroll:true});
-    pane.inert = !active[name];
-  }
-  if ((!both || narrow) && document.activeElement === splitResizer) paneToggles[frontPane].focus();
-  splitResizer.inert = !both || narrow;
-  updateSplitRatio();
-  syncSideEvents();
-  if (heroChanged) renderFlow();
-  applyCollapsed();
-}
-function savePanes() {
-  if (paneProject) lsSet("orch.panes." + paneProject, JSON.stringify(panes));
-}
-function syncPaneProject(project) {
-  if (project === paneProject) return;
-  paneProject = project;
-  tasksYielded = false;
-  frontPane = "chat";
-  let saved;
-  try { saved = JSON.parse(lsGet("orch.panes." + project)); } catch (err) {}
-  panes = {chat:saved?.chat !== false, tasks:saved?.tasks !== false};
-  applyPaneLayout();
-}
-function togglePane(name) {
-  const pressed = paneToggles[name].getAttribute("aria-pressed") === "true";
-  panes[name] = !pressed;
-  if (!pressed) frontPane = name;
-  if (name === "tasks" || !panes.chat) tasksYielded = false;
-  savePanes();
-  applyPaneLayout();
-}
-function openChatPane() {
-  if (paneToggles.chat.getAttribute("aria-pressed") === "true") return;
-  panes.chat = true;
-  frontPane = "chat";
-  savePanes();
-  applyPaneLayout();
-}
-function setGridRoom(grid) {
-  if (!grid && !tasksYielded) return;
-  const {width, min} = splitLimits();
-  const yieldTasks = grid && panes.chat && panes.tasks && !splitStage.hasAttribute("data-narrow") &&
-    width * clamp(splitRatio, min, 1 - min) < 640;
-  if (tasksYielded === yieldTasks) return;
-  tasksYielded = yieldTasks;
-  applyPaneLayout();
-  if (yieldTasks) showToast("已展宽为四栏对话，切回单栏或点「任务」恢复双栏");
-}
-function bindSplitLayout() {
-  for (const [name, button] of Object.entries(paneToggles)) button.onclick = () => togglePane(name);
-  document.querySelectorAll("[data-restore-panes]").forEach(button => {
-    button.onclick = () => {
-      const mode = button.dataset.restorePanes;
-      panes = {chat:mode !== "tasks", tasks:mode !== "chat"};
-      frontPane = panes.chat ? "chat" : "tasks";
-      tasksYielded = false;
-      savePanes();
-      applyPaneLayout();
-      paneToggles[frontPane].focus({preventScroll:true});
-    };
-  });
-  document.addEventListener("keydown", event => {
-    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat ||
-        document.querySelector("dialog[open]") || !$("welcome").hidden || !$("state-card").hidden) return;
-    const action = {"1":paneToggles.chat, "2":paneToggles.tasks, h:$("harness-grid-toggle")}[event.key.toLowerCase()];
-    if (!action) return;
-    event.preventDefault();
-    action.click();
-  });
-  splitResizer.onpointerdown = event => {
-    if (event.button !== 0) return;
-    const start = event.clientX;
-    const {width, min} = splitLimits();
-    const initial = clamp(splitRatio, min, 1 - min);
-    splitResizer.setPointerCapture(event.pointerId);
-    splitStage.setAttribute("data-dragging", "");
-    splitResizer.onpointermove = e => {
-      const ratio = initial + (e.clientX - start) / width;
-      saveSplitRatio(Math.abs(ratio - .5) <= .015 ? .5 : ratio);
-    };
-  };
-  splitResizer.onlostpointercapture = () => {
-    splitResizer.onpointermove = null;
-    splitStage.removeAttribute("data-dragging");
-  };
-  splitResizer.ondblclick = () => saveSplitRatio(defaultSplitRatio);
-  splitResizer.onkeydown = event => {
-    const {min} = splitLimits();
-    const ratio = clamp(splitRatio, min, 1 - min);
-    const values = {ArrowLeft:ratio - .04, ArrowRight:ratio + .04, Home:min, End:1 - min, Enter:defaultSplitRatio};
-    if (!Object.hasOwn(values, event.key)) return;
-    event.preventDefault();
-    saveSplitRatio(values[event.key]);
-  };
-  applyPaneLayout();
-  let measuredWidth = splitStage.clientWidth;
-  new ResizeObserver(() => {
-    const width = splitStage.clientWidth;
-    if (width === measuredWidth) return;
-    measuredWidth = width;
-    applyPaneLayout();
-  }).observe(splitStage);
-}
-
-/* ── 折叠 / 统计 ────────────────────────────── */
+/* ── 流转图折叠 / 统计 ──────────────────────── */
+collapsed = lsGet("orch.flowFolded") === "1";
 function applyCollapsed() {
-  const hero = splitStage.dataset.panes === "none";
-  const folded = collapsed && !hero;
-  const fold = $("flow-fold");
-  const compact = $("flow-compact-toggle");
-  compact.hidden = hero;
-  if (folded && fold.contains(document.activeElement)) compact.focus({preventScroll:true});
-  compact.setAttribute("aria-expanded", String(!folded));
-  fold.classList.toggle("collapsed", folded);
-  fold.inert = folded;
-  $("flow-wrap").classList.toggle("is-hero", hero);
-  $("flow-summary").hidden = !hero;
+  const fold = $("flow-fold"), toggle = $("flow-compact-toggle");
+  if (collapsed && fold.contains(document.activeElement)) toggle.focus({preventScroll:true});
+  toggle.setAttribute("aria-expanded", String(!collapsed));
+  fold.classList.toggle("collapsed", collapsed);
+  fold.inert = collapsed;
   invalidateOptics();
 }
 function applyStats(save) {
@@ -577,6 +434,7 @@ function applyStats(save) {
 }
 $("flow-compact-toggle").onclick = () => {
   collapsed = !collapsed;
+  lsSet("orch.flowFolded", collapsed ? "1" : "0");
   applyCollapsed();
   if (!collapsed) {
     renderFlow();
@@ -594,15 +452,16 @@ document.querySelectorAll("#mode-seg button").forEach(b => {
 
 /* ── 时钟 ───────────────────────────────────── */
 function tickClock() {
-  const d = new Date();
-  $("clock").textContent = pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+  if (document.hidden) return;
   document.querySelectorAll("[data-live]").forEach(el => {
     if (el.dataset.live) el.textContent = fmtDur(el.dataset.live);
   });
   tickCharacters();
   tickInstallCenter();
-  updateBuoys();
-  paintNodeStatus();          // 节点里的「做了多久」每秒跟着走
+  if (pageActive("overview")) {
+    updateBuoys();
+    paintNodeStatus();        // 节点里的「做了多久」每秒跟着走
+  }
   if (sel) renderDrawerHead();
 }
 setInterval(tickClock, 1000);
@@ -612,7 +471,8 @@ function curRun() { return sel ? runById(sel) : null; }
 let drawerFocusReturn = null;
 function openRun(id) {
   if (!id || !runById(id)) return;
-  if (!$("drawer").classList.contains("open")) {
+  const docked = drawerDocked();
+  if (!docked && !$("drawer").classList.contains("open")) {
     const current = document.activeElement;
     drawerFocusReturn = current && current !== document.body ? current : null;
   }
@@ -620,14 +480,15 @@ function openRun(id) {
   tab = "log"; logOff = 0; logText = ""; logBusy = false;
   $("d-body").textContent = "";
   $("drawer").classList.add("open");
-  $("scrim").classList.add("open");
+  $("scrim").classList.toggle("open", !docked);
   $("drawer").setAttribute("aria-hidden", "false");
   $("drawer").inert = false;
   delete $("d-body").dataset.tabMotion;
   stopUntil = 0; stopBusy = false;
   document.querySelectorAll(".card,.th-step").forEach(c => c.classList.toggle("sel", c.dataset.id === id));
   renderDrawerHead(); renderTabs(); loadTab();
-  $("d-close").focus({preventScroll:true});
+  if (docked) renderEvents();
+  else $("d-close").focus({preventScroll:true});
 }
 function closeDrawer() {
   const wasOpen = $("drawer").classList.contains("open");
@@ -638,6 +499,7 @@ function closeDrawer() {
   clearTabOutCopies();
   document.querySelectorAll(".card.sel,.th-step.sel").forEach(c => c.classList.remove("sel"));
   sel = null;
+  if (wasOpen && pageActive("events")) renderEvents();
   clearCharacterHighlight();
   const target = drawerFocusReturn;
   drawerFocusReturn = null;
@@ -998,14 +860,11 @@ function placeMoreMenu() {
   const menu = $("more-menu");
   const toggle = $("more-toggle");
   const {right, bottom} = toggle.getBoundingClientRect();
-  const topbarBottom = toggle.closest(".topbar").getBoundingClientRect().bottom;
-  menu.style.setProperty("--more-anchor-bottom", Math.max(bottom, topbarBottom) + "px");
-  menu.style.setProperty("--more-right", (document.documentElement.clientWidth - right) + "px");
+  menu.style.setProperty("--more-left", right + "px");
+  menu.style.setProperty("--more-bottom", (document.documentElement.clientHeight - bottom) + "px");
 }
 
 function bindHistory() {
-  const topbar = $("more-toggle").closest(".topbar-content");
-  new ResizeObserver(placeMoreMenu).observe(topbar);
   window.addEventListener("resize", placeMoreMenu);
   $("more-toggle").onclick = () => {
     if (moreMenuOpen) { closeMore(true); return; }
@@ -1201,6 +1060,14 @@ function animateRuns(previous) {
   }
 }
 
+// 总览页的内容只在看得见时渲染；切回来时 pages.js 会补一次。
+function renderOverview() {
+  renderLanes();
+  renderThreads();
+  renderFirstRun();
+  renderFlow();
+}
+
 function apply(data, activitySwitched) {
   const projectChanged = !!state.projectId && state.projectId !== data.project_id;
   const previous = state.projectId && !projectChanged ? new Map(state.runs.map(run => [run.id,run.status])) : null;
@@ -1220,18 +1087,14 @@ function apply(data, activitySwitched) {
   state = {project:data.project || "", projectId:data.project_id || "", projectPath:data.project_path || "",
            agents:data.agents || [], runs:data.runs || [], workflow:data.workflow || null,
            threads:data.threads || null, characters:data.characters || {}, roles:data.roles || null};
-  syncPaneProject(state.projectId);
   syncCommanderProject(commanderProject());
   if (sel && !curRun()) closeDrawer();
   renderTop();
-  renderLanes();
+  if (pageActive("overview")) renderOverview();
   animateRuns(previous);
-  renderThreads();
-  renderFirstRun();
   renderCharacters(projectChanged);
   if (typeof renderRoles === "function") renderRoles();
   renderEvents(previous);
-  renderFlow();
   renderBroadcast();
   $("install-menu-item").hidden = false;
   updateTabTitle();
@@ -1245,7 +1108,7 @@ function apply(data, activitySwitched) {
 function disconnect() {
   connected = false;
   setSync(false);
-  showBroadcast("已与 orch 指挥台断开连接，正在重连…… 请确认桌面应用或 dashboard 仍在运行", "var(--bad)", null);
+  showBroadcast("和 orch 断开了，正在重连……", "var(--bad)", null, "已与 orch 指挥台断开连接，请确认桌面应用或 dashboard 仍在运行");
 }
 async function poll(refresh = false) {
   if (!runtime) return;
@@ -1358,7 +1221,13 @@ async function start() {
   clientHeader();
   bindShellUI();
   await boot();
-  setInterval(() => { if (!runtime) boot(); else poll(); }, 1500);
+  let idleTicks = 0;
+  setInterval(() => {
+    // 窗口看不见时每 6 秒取一次就够：通知由外壳负责，这里只要状态别太旧。
+    if (document.hidden && idleTicks++ % 4) return;
+    if (!runtime) boot(); else poll();
+  }, 1500);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && runtime) poll(); });
   setInterval(refreshRuntime, 4000);
 }
 /* ── 启动 ───────────────────────────────────── */
@@ -1373,7 +1242,8 @@ function bootOrchPage() {
   bindCommander();
   bindOptics();
   bindHistory();
-  bindSplitLayout();
+  bindPages();
+  applyCollapsed();
   bindFlowViewport();
   applyStats(false);
   try {

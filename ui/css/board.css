@@ -1,35 +1,4 @@
 /* ── 下半区 ─────────────────────────────────── */
-.split-stage{
-  --split-ratio:.46;
-  --split-chat:clamp(300px,calc((100% - 12px) * var(--split-ratio)),calc(100% - 312px));
-  flex:1 1 0;min-width:0;min-height:0;
-  display:grid;grid-template-columns:minmax(0,var(--split-chat)) 12px minmax(0,calc(100% - 12px - var(--split-chat)));
-  grid-template-rows:minmax(0,1fr);
-  transition:grid-template-columns 200ms var(--ease-out,ease-out);
-}
-.split-stage > .harness{grid-area:1 / 1}
-.split-stage > .workspace{grid-area:1 / 3}
-.split-stage[data-panes="chat"],.split-stage[data-narrow][data-panes="both"][data-foreground="chat"]{
-  grid-template-columns:minmax(0,100%) 0px minmax(0,0px)
-}
-.split-stage[data-panes="tasks"],.split-stage[data-narrow][data-panes="both"][data-foreground="tasks"]{
-  grid-template-columns:minmax(0,0px) 0px minmax(0,100%)
-}
-.split-stage[data-panes="none"]{flex:0 0 0;min-height:0;grid-template-columns:minmax(0,0px) 0px minmax(0,0px)}
-.split-stage[data-dragging],.split-stage[data-narrow]{transition:none}
-.split-stage > [inert]{visibility:hidden;transition:visibility 0s 200ms}
-.split-stage:is([data-narrow],[data-panes="none"]) > [inert],.split-stage > #split-resizer{transition:none}
-#split-resizer{
-  grid-area:1 / 2;display:grid;place-items:center;min-width:0;
-  cursor:col-resize;touch-action:none;overflow:clip;
-}
-#split-resizer::after{
-  content:"";width:2px;height:36px;border-radius:var(--radius-sm);background:var(--line-interactive);opacity:.5
-}
-#split-resizer:is(:hover,:focus-visible)::after,.split-stage[data-dragging] #split-resizer::after{
-  height:52px;background:var(--accent);opacity:1
-}
-#split-resizer:focus-visible{outline-offset:-2px}
 .workspace{
   min-width:0;min-height:0;display:flex;flex-direction:column;gap:var(--space-2);
   container:tasks-pane / inline-size;overflow:clip;
@@ -71,12 +40,6 @@
 .tag.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
 .empty{padding:18px 12px;text-align:center;font-size:11px;color:var(--faint)}
 /* ── 账号与额度 ─────────────────────────────── */
-.board-bar :is(.board-action,#side-events-toggle){min-height:28px;border-color:var(--line-interactive);background:transparent;white-space:nowrap}
-.board-bar .board-action{margin-inline-start:auto}
-.board-bar #side-events-toggle{margin-inline-start:auto}
-.board-bar #side-events-toggle:not([hidden]) + .board-action{margin-inline-start:0}
-.board-bar #side-events-toggle[aria-pressed="true"]{background:var(--accent-weak);border-color:var(--accent)}
-.board-bar .board-action:hover{background:var(--accent-weak)}
 .dialog-layer .dialog-card.accounts-card{width:800px;max-height:calc(100vh - 48px);overflow:auto;overscroll-behavior:contain}
 .accounts-head{display:flex;align-items:center;gap:var(--space-3)}
 .accounts-head .card-title{flex:1}
@@ -104,16 +67,10 @@
 }
 /* ── 按任务看：一行一个任务，从派出到收货 ───────── */
 .board{flex:1;min-width:0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
-.has-side-events .board{grid-template-columns:minmax(0,1fr) var(--events-w);gap:var(--space-3)}
 .board-bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:0 var(--space-1) var(--space-1)}
 .board-hint{font-size:11px;color:var(--faint)}
 #view-seg button{position:relative;min-height:28px;white-space:nowrap}
 #view-seg button:focus-visible{outline-offset:-2px}
-#view-seg [data-unread]:not([data-unread=""])::after{
-  content:"";position:absolute;width:6px;height:6px;inset:var(--space-1) var(--space-1) auto auto;
-  border-radius:50%;background:var(--accent);
-}
-#view-seg [data-unread="bad"]::after{background:var(--bad)}
 .threads{flex:1 1 auto;min-height:0;overflow-y:auto;border:1px solid var(--glass-line);border-radius:var(--radius-lg)}
 .thread{display:grid;grid-template-columns:minmax(160px,24%) minmax(0,1fr) 104px;gap:var(--space-4);align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
 .th-title{font-size:14px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
@@ -170,7 +127,4 @@
 .ev.end.stop .ev-icon{color:var(--faint)}
 .ev-text{min-width:0;word-break:break-word}
 .ev .an{font-weight:500}
-@media (prefers-reduced-motion:reduce){
-  .split-stage,.split-stage > [inert]{transition:none}
-}
 

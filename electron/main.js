@@ -20,7 +20,7 @@ if (!app.isPackaged && process.env.ORCH_USER_DATA) {
   app.setPath("userData", profile);
 }
 
-const TITLEBAR_HEIGHT = 40;
+const TITLEBAR_HEIGHT = 44;
 // Electron's Windows overlay uses three 45-DIP caption buttons and two 1-DIP gaps.
 const WINDOWS_CAPTION_WIDTH = 3 * 45 + 2;
 const windowsOverlay = process.platform === "win32";
@@ -43,7 +43,8 @@ const layoutCSS = `
     inset-block-start: var(--wco-inset-top);
     max-height: calc(100% - var(--wco-inset-top) - 2 * var(--space-4));
   }
-  html body .topbar .grow, html body .topbar .logo { app-region: drag; }
+  /* app-region 会继承：写在 .topbar 上，反光层也变成可拖，还会盖住按钮。 */
+  html body .topbar-content { align-self: stretch; app-region: drag; }
   html body .topbar button, html body .topbar a, html body .topbar input, html body .topbar select { app-region: no-drag; }
 `;
 const runtime = new Runtime({ packaged: app.isPackaged, resourcesPath: process.resourcesPath });
@@ -91,6 +92,15 @@ async function openExternal(value) {
   const url = httpUrl(value);
   if (!url) throw new Error("外部链接须使用 HTTP 或 HTTPS");
   return shell.openExternal(url);
+}
+
+// 只开这一种 claude:// 链接：按会话 id 续上一段对话。
+async function openClaude(sessionId) {
+  if (typeof sessionId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) {
+    throw new Error("会话编号无效");
+  }
+  if (!app.getApplicationNameForProtocol("claude://")) throw new Error("这台电脑没有安装 Claude 应用");
+  return shell.openExternal(`claude://resume?session=${sessionId}`);
 }
 
 function openLinkInBrowser(url) {
@@ -589,6 +599,7 @@ function registerIPC() {
     return selection.canceled ? null : selection.filePaths[0] ?? null;
   });
   handle("openExternal", openExternal);
+  handle("openClaude", openClaude);
   handle("reveal", async target => {
     const [real, info] = await localFile(target);
     if (info.isDirectory()) return shell.openPath(real);

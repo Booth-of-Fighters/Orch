@@ -18,7 +18,7 @@ const starfield = (() => {
   let stars = [], links = [], freeLinks = [], effects = [], mode = "dynamic", throttled = 0, slow = 0;
   let width = 0, height = 0, pixelRatio = 1, frame = 0, lastTick = 0, drawnAt = 0, activeAt = 0;
   let nextSymbolAt = 0, palette = {}, paletteDirty = true, geometryDirty = true, suspended = false;
-  let released = false, hostHidden = false, saver = false;
+  let released = false, hostHidden = false, saver = false, rush = null;
   const visible = () => !document.hidden && !suspended && !hostHidden && innerWidth > 0 && innerHeight > 0;
   // 画布按屏幕的真实缩放比例建，不再向上取整到 2 倍（125% 缩放时原来要多占一倍半的显存）。
   // 取到 1/8 的整数倍：图集的格子是 56×24，这样格子边界落在整像素上。
@@ -149,6 +149,13 @@ const starfield = (() => {
       while (changing.size < Math.round(stars.length * .05)) changing.add(pick(stars));
       changing.forEach(star => { star.glyph = pick(star.layer.glyphs.filter(glyph => glyph !== star.glyph)); });
     }
+    // 切页时整片星空顺着方向滑一下，越近的层滑得越远
+    let push = 0;
+    if (rush && dt) {
+      const t = (now - rush.start) / 460;
+      if (t >= 1) rush = null;
+      else push = rush.dir * 260 * (1 - t) ** 2;
+    }
     for (const cluster of clusters) {
       const phase = dynamic() ? clamp((now - cluster.changed) / 600, 0, 1) : 1;
       cluster.tint = cluster.from + (cluster.target - cluster.from) * phase;
@@ -158,14 +165,14 @@ const starfield = (() => {
       if (dt) {
         const originX = cluster ? 190 : 0, originY = cluster ? 128 : 0;
         star.x = wrap(star.x + originX - star.vx * dt, limitX) - originX;
-        star.y = wrap(star.y + originY - star.vx * star.vy * dt, limitY) - originY;
+        star.y = wrap(star.y + originY - (star.vx * star.vy + (cluster ? 0 : push * star.layer.speed / 6)) * dt, limitY) - originY;
       }
       const x = star.x + (cluster?.x || 0), y = star.y + (cluster?.y || 0);
       const dx = x - pointer.x, dy = y - pointer.y, distance = Math.hypot(dx,dy);
-      const push = distance < 120 && distance > 0 ? (1 - distance / 120) * 17 / distance : 0;
+      const shove = distance < 120 && distance > 0 ? (1 - distance / 120) * 17 / distance : 0;
       const damping = dt ? 1 - Math.exp(-dt * 8) : 0;
-      star.px += (dx * push - star.px) * damping;
-      star.py += (dy * push - star.py) * damping;
+      star.px += (dx * shove - star.px) * damping;
+      star.py += (dy * shove - star.py) * damping;
       star.drawX = x + star.px;
       star.drawY = y + star.py;
     }
@@ -222,7 +229,7 @@ const starfield = (() => {
     if (!allowed()) return stop();
     const gap = lastTick ? now - lastTick : 0;
     lastTick = now;
-    const interval = now - activeAt < 8000 ? 1000 / 30 : 1000 / 20;
+    const interval = rush ? 0 : now - activeAt < 8000 ? 1000 / 30 : 1000 / 20;
     if (!drawnAt || now - drawnAt >= interval - 1) {
       const start = performance.now();
       paint(now, drawnAt ? Math.min(.1, (now - drawnAt) / 1000) : 0);
@@ -350,6 +357,11 @@ const starfield = (() => {
         activity();
         if (!dynamic() && visible() && mode !== "off" && width && ctx && ink) paint(performance.now(),0);
       }
+    },
+    warp(dir) {
+      if (!allowed()) return;
+      rush = {dir, start:performance.now()};
+      activity();
     },
     deliver:bay => effect(bay,true),
     shatter:bay => effect(bay,false)

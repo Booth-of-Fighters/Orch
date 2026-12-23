@@ -48,18 +48,21 @@ function chatInline(text, parent) {
   }
   if (last < text.length) parent.append(text.slice(last));
 }
-function chatMarkdown(text) {
+// 代码块交给 codeBlock(正文, 语言) 来建；不给就是一段普通的 pre
+function chatMarkdown(text, codeBlock) {
   const out = document.createDocumentFragment();
   const parts = String(text).split(/^```([^\n]*)\n?/m);
   // split 带捕获组：偶数位是正文，之后每两项是（语言, 代码或正文）交替
-  let inCode = false;
+  let inCode = false, language = "";
   for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 1) { inCode = !inCode; continue; }
+    if (i % 2 === 1) { inCode = !inCode; if (inCode) language = parts[i].trim().split(/\s+/)[0]; continue; }
     const body = parts[i];
     if (!body) continue;
     if (inCode) {
+      const code = body.replace(/\n$/, "");
+      if (codeBlock) { out.append(codeBlock(code, language)); continue; }
       const pre = chatNode("pre", "chat-code");
-      pre.append(chatNode("code", "", body.replace(/\n$/, "")));
+      pre.append(chatNode("code", "", code));
       out.append(pre);
       continue;
     }
@@ -96,7 +99,6 @@ function chatMarkdown(text) {
 
 function bindCommander() {
   const toggle = () => window.orchHarness?.focusCommander();
-  $("commander-toggle").onclick = toggle;
   document.addEventListener("keydown", event => {
     if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
         (event.code !== "Backquote" && event.key !== "`") || document.querySelector("dialog[open]")) return;

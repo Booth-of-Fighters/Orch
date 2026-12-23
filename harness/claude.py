@@ -1,6 +1,7 @@
 """Claude Code stream-json session."""
 from __future__ import annotations
 
+import json
 import os
 import uuid
 
@@ -70,12 +71,14 @@ class ClaudeSession(Session):
         if self._continuing:
             session_id = self._session_ids.get("claude")
             argv += ["--resume", session_id] if session_id else ["--continue"]
+            if session_id and self._fork:
+                argv.append("--fork-session")      # 从 Claude 应用接来的会话：另开分支，原会话不动
         fixes, notes = proxy_env_fixes({**os.environ, **self.env})
         for note in notes:
             self._emit({"type": "note", "text": note})
         self._proxy_hinted = any("SOCKS" in note for note in notes)
         try:
-            self._launch(argv, env=fixes)
+            self._launch(argv, env={**fixes, "ORCH_SESSION": "1"})
         except OSError as exc:
             self._continuing = False
             self._startup_failed(str(exc))

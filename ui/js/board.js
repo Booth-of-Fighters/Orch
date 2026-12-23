@@ -238,12 +238,7 @@ const OUTCOME = {
   failed:["执行受挫","✕"], lost:["进程失联","✕"], stopped:["已手动中止","■"]
 };
 const storedBoardView = lsGet("orch.boardView");
-let boardView = ["agents", "tasks", "events"].includes(storedBoardView) ? storedBoardView : "agents";
-let laneView = boardView === "tasks" ? "tasks" : "agents";
-let sideEvents = lsGet("orch.sideEvents") === "1";
-let unreadEvents = "";
-const eventsTab = $("view-seg").querySelector('[data-view="events"]');
-const sideEventsToggle = $("side-events-toggle");
+let boardView = storedBoardView === "tasks" ? "tasks" : "agents";
 function fmtSec(s) {
   if (!s) return "";
   if (s >= 3600) return Math.floor(s / 3600) + "h" + pad2(Math.floor((s % 3600) / 60)) + "m";
@@ -256,27 +251,6 @@ function stepWidth(s) {
   const sec = a && b ? Math.max(0, (b - a) / 1000) : 0;
   return Math.round(Math.min(190, Math.max(92, 54 + 21 * Math.log2(1 + sec / 20))));
 }
-function eventsTabVisible() {
-  return !$("events-panel").hidden && !$("tasks-pane").inert;
-}
-function paintEventBadge() {
-  if (eventsTabVisible()) unreadEvents = "";
-  eventsTab.dataset.unread = unreadEvents;
-  if (unreadEvents) eventsTab.setAttribute("aria-label", unreadEvents === "bad" ? "事件流，有新异常" : "事件流，有新结束记录");
-  else eventsTab.removeAttribute("aria-label");
-}
-function syncSideEvents(animate = false) {
-  const available = splitStage.dataset.panes === "tasks" && splitStage.clientWidth >= 1080;
-  const side = available && sideEvents && boardView !== "events";
-  if (!available && document.activeElement === sideEventsToggle) $("accounts-open").focus();
-  sideEventsToggle.hidden = !available;
-  sideEventsToggle.setAttribute("aria-pressed", String(side));
-  $("tasks-pane").classList.toggle("has-side-events", side);
-  $("events-panel").hidden = !(side || boardView === "events");
-  $("events-panel-title").hidden = !side;
-  paintEventBadge();
-  if (!$("tasks-pane").inert) moveSegment($("view-seg"), animate);
-}
 function applyBoardView(animate = false) {
   $("lanes").hidden = boardView !== "agents";
   $("threads").hidden = boardView !== "tasks";
@@ -287,13 +261,14 @@ function applyBoardView(animate = false) {
   });
   $("view-hint").textContent = boardView === "tasks" ? "一行一个任务，从派出到收货" : "";
   if (boardView === "tasks") renderThreads();
-  syncSideEvents(animate);
+  if (pageActive("overview")) moveSegment($("view-seg"), animate);
 }
 function renderThreads() {
   const box = $("threads");
   if (!box || box.hidden) return;
   const data = state.threads;
   if (!data) {
+    markupCache.delete(box);
     box.innerHTML = '<div class="empty">看板服务还是旧版本，没有按任务分组的数据。重启看板后再看。</div>';
     return;
   }
@@ -328,93 +303,19 @@ function renderThreads() {
     '<button type="button" class="loose-row" data-id="' + esc(r.id) + '" style="--c:' + agentColor(r.agent) + '" title="' + esc(r.title) + '">' +
       '<span class="lr-time">' + hm(r.started || r.created) + '</span><span class="lr-agent">' + esc(r.agent) + '</span>' +
       '<span class="tag">' + KIND[kindOf(r)] + '</span><span class="lr-title">' + esc(r.title) + ' ' + tierBadge(r) + '</span></button>').join("");
-  box.innerHTML =
+  const changed = paintMarkup(box,
     (rows || '<div class="empty">还没有派过活。派活单发出去之后，这里会按任务显示它经过了谁。</div>') +
     (loose ? '<div class="loose-head">没有对应派活单的调用（方案、分支审查、试音等）</div>' + loose : "") +
-    (rows ? '<p class="th-legend">线的颜色代表谁在做，实线是派活，虚线是验收，线越长用时越久。端点是结果：✓ 交回了，实心 ✓ 通过，↺ 被退回，✕ 失败。颜色变淡的验收是按时间推测归进来的，验收时加 <code>--task</code> 可以写明。点任意一段看日志和回执。</p>' : "");
+    (rows ? '<p class="th-legend">线的颜色代表谁在做，实线是派活，虚线是验收，线越长用时越久。端点是结果：✓ 交回了，实心 ✓ 通过，↺ 被退回，✕ 失败。颜色变淡的验收是按时间推测归进来的，验收时加 <code>--task</code> 可以写明。点任意一段看日志和回执。</p>' : ""));
+  if (!changed) return;
   box.querySelectorAll("[data-id]").forEach(el => { el.onclick = () => openRun(el.dataset.id); });
   box.scrollTop = top;
 }
 document.querySelectorAll("#view-seg button").forEach(b => {
   b.onclick = () => {
     boardView = b.dataset.view;
-    if (boardView !== "events") laneView = boardView;
     lsSet("orch.boardView", boardView);
     applyBoardView(true);
   };
 });
-sideEventsToggle.onclick = () => {
-  sideEvents = sideEventsToggle.getAttribute("aria-pressed") !== "true";
-  lsSet("orch.sideEvents", sideEvents ? "1" : "0");
-  if (sideEvents && boardView === "events") {
-    boardView = laneView;
-    lsSet("orch.boardView", boardView);
-  }
-  applyBoardView(true);
-};
 applyBoardView();
-
-/* ── 事件流 ─────────────────────────────────── */
-function renderEvents(previous) {
-  const wf = state.workflow || {commander:"claude"};
-  const evs = [];
-  if (!previous) unreadEvents = "";
-  for (const r of state.runs) {
-    const started = parseTime(r.started || r.created);
-    if (started) evs.push({t:started, r, type:"start"});
-    const ended = parseTime(r.ended);
-    if (ended) {
-      evs.push({t:ended, r, type:"end"});
-      if (previous && previous.get(r.id) !== r.status && !eventsTabVisible()) {
-        if (r.status !== "done" && r.status !== "stopped") unreadEvents = "bad";
-        else if (!unreadEvents) unreadEvents = "end";
-      }
-    }
-  }
-  paintEventBadge();
-  evs.sort((a, b) => b.t - a.t);
-  const rows = evs.slice(0, 30).map(e => {
-    const r = e.r;
-    if (e.type === "start") {
-      const from = wf.commander || "claude";
-      return '<div class="ev start" data-run="' + esc(r.id) + '" tabindex="0" role="button">' +
-        '<span class="ev-time">' + hms(e.t.toISOString()) + '</span><span class="ev-icon">▶</span>' +
-        '<span class="ev-text"><span class="an" style="--c:' + agentColor(from) + '">' + esc(from) + '</span> → ' +
-        '<span class="an" style="--c:' + agentColor(r.agent) + '">' + esc(r.agent) + '</span> · ' +
-        WF_LABEL[kindOf(r)] + ' · ' + esc(r.title) + '</span></div>';
-    }
-    const st = r.status;
-    const icon = st === "done" ? "✓" : st === "stopped" ? "■" : "✗";
-    const cls = st === "done" ? "ok" : st === "stopped" ? "stop" : "bad";
-    return '<div class="ev end ' + cls + '" data-run="' + esc(r.id) + '" tabindex="0" role="button">' +
-      '<span class="ev-time">' + hms(e.t.toISOString()) + '</span><span class="ev-icon">' + icon + '</span>' +
-      '<span class="ev-text"><span class="an" style="--c:' + agentColor(r.agent) + '">' + esc(r.agent) + '</span> · ' +
-      esc(STATUS_PLAIN[st] || st) + '</span></div>';
-  });
-  const empty = '<div class="empty empty-action"><div>还没有任务记录。在终端运行「orch plan &quot;你的需求&quot; --bg」发起第一份方案</div>' +
-    '<button type="button" data-copy-plan>复制命令</button></div>';
-  paintEventList($("events"), rows.join("") || empty);
-  paintEventList($("flow-events"), rows.slice(0, 8).join("") || '<p class="empty">还没有任务记录</p>');
-}
-const eventListMarkup = new WeakMap();
-function paintEventList(box, markup) {
-  if (eventListMarkup.get(box) === markup) return;
-  eventListMarkup.set(box, markup);
-  const top = box.scrollTop;
-  const active = box.contains(document.activeElement) ? document.activeElement : null;
-  const focusIndex = active ? [...box.children].indexOf(active) : -1;
-  box.innerHTML = markup;
-  const copy = box.querySelector("[data-copy-plan]");
-  if (copy) copy.onclick = async () => {
-    await copyText('orch plan "你的需求" --bg');
-    copy.textContent = "已复制 ✓";
-    setTimeout(() => { copy.textContent = "复制命令"; }, 1500);
-  };
-  box.querySelectorAll(".ev").forEach(el => { bindActivate(el, () => openRun(el.dataset.run)); });
-  if (focusIndex >= 0) {
-    const match = [...box.children].find(el => el.className === active.className && el.dataset.run === active.dataset.run);
-    (match || box.children[focusIndex])?.focus({preventScroll:true});
-  }
-  box.scrollTop = top;
-}
-

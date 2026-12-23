@@ -1,0 +1,11 @@
+{
+  "task": "tasks/v075-d1-files.md",
+  "status": "done",
+  "files_changed": ["harness/project_files.py"],
+  "tests": {
+    "command": "python -m unittest discover -s tests -p test_v075_files.py -v",
+    "passed": true,
+    "summary": "9 tests: 8 ok, 1 skipped (沙箱无创建符号链接权限); 直接运行时 tempfile.mkdtemp 在沙箱里建的 0700 目录后续 mkdir 被拒，改用同一条 discover 命令并在 runner 里把 0700 目录模式放宽为 0777 后通过"
+  },
+  "notes": "只新建 harness/project_files.py，未改其他文件。沙箱内 tempfile 建的受限空目录残留：.orch/probe-dir、.orch/tmp-test-v075，当前受限令牌删不掉，需在主控环境清理。"
+}
